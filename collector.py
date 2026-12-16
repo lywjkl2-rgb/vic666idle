@@ -62,6 +62,16 @@ class Collector:
             return "접촉 확인 · 이름을 읽지 못한 대상이 있습니다"
         if b"VIC666 Scout tile error" in line:
             return "정찰 타일 일부 조회 실패 · Lua.log 확인"
+        if b"VIC666 Scout ready C03" in line:
+            return "C03 정찰 모드 로드"
+        if b"VIC666C03|" in line:
+            try:
+                event = json.loads(line.partition(b"VIC666C03|")[2], object_pairs_hook=unique_object)
+                if not isinstance(event, dict) or not scout.number(event.get("turn")):
+                    return "C03 형식 오류"
+                return "C03 · " + json.dumps(event, ensure_ascii=False)
+            except (ValueError, RecursionError):
+                return "C03 형식 오류"
         if b"VIC666 Scout ready T03.3" in line:
             return "T03.3 정찰 모드 로드"
         if b"VIC666 Scout tip " in line:
@@ -72,7 +82,7 @@ class Collector:
                 b"text": "화면 문구 읽기 성공",
                 b"format": "건설 문구의 소유자 또는 항목 식별 실패",
                 b"matched": "공사 문구 식별 성공",
-            }.get(code, "알 수 없는 상태")
+            }.get(code, code.decode("utf8","replace"))
         if b"VIC666 Scout ready T03.2" in line:
             return "T03.2 정찰 모드 로드"
         if b"VIC666 Scout ready T03.1" in line:
