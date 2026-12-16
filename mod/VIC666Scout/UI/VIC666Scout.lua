@@ -1,6 +1,8 @@
 -- Proposed read-only companion. Only visibility flags are read before IsVisible.
 -- C04: tooltip stages with coordinates, point sight exit/return, pantheon UI checks.
-local VERSION = "C04"
+-- C05: poll without a frame tick (event + clock), cursor plot by index, silent tooltip stages,
+--      pantheon read on the chooser's own events.
+local VERSION = "C05"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -214,23 +216,36 @@ local function readTip(me)
     local width,height=Map.GetGridSize()
     if type(id)~="number" or id<0 or id>=width*height then note("cursor") return end
     local x,y=id%width,math.floor(id/width)
+    -- Same lookup as PlotToolTip.ShowPlotInfo; coordinates only, no plot state.
+    if Map.GetPlotByIndex then
+        local ok,p=pcall(Map.GetPlotByIndex,id)
+        if ok and p then x,y=p:GetX(),p:GetY() end
+    end
     local root,ctl=tooltip()
     local shown=root and root:IsHidden()==false
+    local raw=ctl and ctl:GetText()
+    local hasWork=type(raw)=="string" and raw:find("(건설",1,true)~=nil
     if not PlayersVisibility[me]:IsVisible(x,y) then
         note("fog")
         tipStage="fog"
-        if shown and ctl then
-            local text=ctl:GetText()
-            tipLog(x,y,"fog",(type(text)=="string" and text:find("(건설",1,true)) and "work" or "")
-        end
+        if shown and ctl then tipLog(x,y,"fog",hasWork and "work" or "") end
         return
     end
     local plot=Map.GetPlot(x,y)
     local owner=plot:GetOwner()
-    if not owner or owner<0 or owner==me or excluded(owner) then tipStage="not_foreign" return end
+    if not owner or owner<0 or owner==me or excluded(owner) then
+        tipStage="not_foreign"
+        -- Logged only while a construction tooltip is on screen.
+        if shown and hasWork then
+            local why="excluded"
+            if not owner or owner<0 then why="none" elseif owner==me then why="own" end
+            tipLog(x,y,"not_foreign",why)
+        end
+        return
+    end
     if not ctl then note("missing") tipLog(x,y,"missing","") return end
     if not shown then note("hidden") tipStage="hidden" return end
-    local text=ctl:GetText()
+    local text=raw
     if type(text)~="string" or text=="" then tipLog(x,y,"text_empty","") return end
     note("text")
     text=normalize(text)
@@ -310,7 +325,8 @@ local function chooserOpen()
         local panel=lookup(path)
         if panel then
             uiPath("PantheonChooser",path)
-            return panel:IsHidden()==false
+            -- Close() fires its event before the slide-out ends and the context hides.
+            return panel:IsHidden()==false and chooserEvent~=false
         end
     end
     if chooserEvent~=nil then
@@ -437,6 +453,7 @@ local function scan()
     local line = string.format('VIC666S|{"v":2,"turn":%d,"visible":%d,"revealed":%d,"contacts":[%s],"sites":[%s],"lands":[%s],"points":[%s],"hint":%s}',
         turn,visible,revealed,table.concat(contacts,","),table.concat(sites,","),table.concat(rows,","),table.concat(points,","),hint)
     if line ~= last then print(line) last = line end
+    pollPantheon(me)
 end
 
 local pending = false
@@ -458,10 +475,27 @@ local function met(a,b)
         dirty()
     end
 end
-local elapsed=0
+-- Wall clock, as WorldInput.lua uses it. nil if unavailable.
+local function now()
+    if os and os.clock then
+        local ok,t=pcall(os.clock)
+        if ok and type(t)=="number" then return t end
+    end
+end
+-- C04 polled only on SetUpdate frames; the 14~17 turn live log shows none arrived.
+-- Calls from GameCoreEventPublishComplete carry no dt, so the clock supplies it.
+local elapsed, lastClock = 0, nil
 local function update(dt)
-    if type(dt)=="number" and not GameConfiguration.IsHotseat() and not GameConfiguration.IsAnyMultiplayer()
+    local t=now()
+    local source="frame"
+    if type(dt)~="number" then
+        source="event"
+        dt=(t and lastClock) and (t-lastClock) or nil
+    end
+    if t then lastClock=t end
+    if type(dt)=="number" and dt>=0 and not GameConfiguration.IsHotseat() and not GameConfiguration.IsAnyMultiplayer()
         and Players[Game.GetLocalPlayer()] and Players[Game.GetLocalPlayer()]:IsTurnActive() then
+        uiPath("update",source)
         elapsed=elapsed+dt
         if elapsed>=0.25 then
             local me=Game.GetLocalPlayer()
@@ -481,6 +515,12 @@ end
 Events.LoadScreenClose.Add(function()
     remembered,inSight,uiSeen,last,lastPantheon,lastChosen={},{},{},nil,nil,nil
     event('"version":"'..VERSION..'"')
+    -- SetUpdate frames need a shown context. This context has no controls, so showing it draws nothing.
+    local ok,hidden=pcall(function() return ContextPtr:IsHidden() end)
+    if ok and hidden~=nil then
+        uiPath("context",hidden and "hidden" or "shown")
+        if hidden and pcall(function() ContextPtr:SetHide(false) end) then uiPath("context","unhidden") end
+    end
     beginTurn()
 end)
 Events.LocalPlayerTurnBegin.Add(beginTurn)
@@ -492,11 +532,23 @@ Events.UnitMoved.Add(queue)
 Events.DiplomacyMeet.Add(met)
 Events.PlotVisibilityChanged.Add(dirty)
 Events.GameCoreEventPublishComplete.Add(function() update() end)
--- The chooser fires these from Open() and Close(); used only when its control is not found.
+-- Pantheon is read on the chooser's own Open()/Close() events and on PantheonFounded,
+-- so it does not depend on update ticks.
+local function pantheonNow()
+    local me=Game.GetLocalPlayer()
+    if me>=0 and Players[me] and not GameConfiguration.IsHotseat() and not GameConfiguration.IsAnyMultiplayer() then
+        pollPantheon(me)
+    end
+end
 if LuaEvents then
     pcall(function()
-        LuaEvents.PantheonChooser_OpenReligion.Add(function() chooserEvent=true end)
-        LuaEvents.PantheonChooser_CloseReligion.Add(function() chooserEvent=false end)
+        LuaEvents.PantheonChooser_OpenReligion.Add(function() chooserEvent=true pantheonNow() end)
+        LuaEvents.PantheonChooser_CloseReligion.Add(function() chooserEvent=false pantheonNow() end)
+    end)
+end
+if Events.PantheonFounded then
+    Events.PantheonFounded.Add(function(player)
+        if player==Game.GetLocalPlayer() then pantheonNow() end
     end)
 end
 ContextPtr:SetUpdate(update)
