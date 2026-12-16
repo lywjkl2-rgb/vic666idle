@@ -5,8 +5,8 @@
 | 과제 | 접수 상태 | 다음 확인 |
 |---|---|---|
 | [C01](https://github.com/lywjkl2-rgb/vic666idle/pull/1) | Claude 직접 제출, 별도 브랜치 | 두 게임의 연속 턴 출력 확인 |
-| [G01](submissions/G01.md) | Gemini 작성, 사용자 전달, ChatGPT 대리 등록 | 표 21개 재현, 사례 2 감쇠 조건과 실제 규칙 확인 필요 |
-| [T01](https://github.com/lywjkl2-rgb/vic666idle/blob/t03-scout/docs/submissions/T01.md) | 구현 및 합성 테스트 8개 통과 | 실제 DB 두 구간 7건, 충돌 0건 |
+| [G01](submissions/G01.md) | Gemini 작성, 사용자 전달, ChatGPT 대리 등록 | 표 21개 재현, 실제 규칙 확인 필요; 사례 2 감쇠 조건은 G02에서 보완 |
+| [G02](submissions/G02.md) | Gemini 작성, 원본 `g02.md` 사용자 전달, ChatGPT 대리 등록 | 종교관·부족 마을·야만인 주둔지 평가표 접수; 작성자 보고 Python 산술 검산 통과, T04 독립 검산 및 실기 미실행 |\n| [T01](https://github.com/lywjkl2-rgb/vic666idle/blob/t03-scout/docs/submissions/T01.md) | 구현 및 합성 테스트 8개 통과 | 실제 DB 두 구간 7건, 충돌 0건 |
 | [T02](https://github.com/lywjkl2-rgb/vic666idle/blob/t03-scout/docs/submissions/T02.md) | Windows 실행기와 C01·T01 통합 시험판 | 3번 실기 확인, 2번 경로 수정본 시험 완료 |
 | [T03](https://github.com/lywjkl2-rgb/vic666idle/blob/t03-scout/docs/submissions/T03.md) | T03.2 실기 대조 완료, T03.3 수정 시험판 | 스털링 캠퍼스 툴팁 재시험과 주둔지 첫 관측 |
 
@@ -26,8 +26,8 @@
 ### 다음 담당자와 제출물
 
 1. **Claude C02** · docs/submissions/C02.md에 UI 검증표를 제출하세요. T03.3의 15턴 영토와 16턴 외교 접촉, 캠퍼스 위 2초 정지 및 이탈, 메뉴를 닫은 뒤 재진입을 비교합니다. 컨트롤 접근, 문구 식별, 감시 출력 중 어디서 끊기는지 기록하세요. 종교관 화면에서 실제 선택 가능 여부와 효과를 읽을 수 있는지도 확인합니다. 시야 밖 타일의 최신 상태와 비공개 생산 대기열은 조회하지 않습니다.
-2. **Gemini G02** · docs/submissions/G02.md에 아래 세 평가표와 재현 가능한 계산 예시를 제출하세요. G01 사례 2의 감쇠 조건을 명시하고 중복 관측, 시야 상실과 재발견, 순위 역전 사례를 포함합니다. 미검증 수치는 가정으로 표시하고 기본 규칙과 모드 효과를 분리합니다.
-3. **ChatGPT T04** · C02와 G02를 검산하고 실제 입력과 추천 근거를 연결합니다. 첫 관측과 재로드 구분, 구간 격리, 긴 게임의 전체 지도 순회 비용을 재검사합니다. 두 보고서는 아직 미접수입니다.
+2. **Gemini G02 (접수)** · [docs/submissions/G02.md](submissions/G02.md)에 아래 세 평가표와 재현 가능한 계산 예시를 제출했습니다. G01 사례 2의 감쇠 조건을 명시하고 중복 관측, 시야 상실과 재발견, 순위 역전 사례를 포함합니다. 미검증 수치는 가정으로 표시하고 기본 규칙과 모드 효과를 분리합니다.
+3. **ChatGPT T04** · C02와 G02를 검산하고 실제 입력과 추천 근거를 연결합니다. 첫 관측과 재로드 구분, 구간 격리, 긴 게임의 전체 지도 순회 비용을 재검사합니다. G02는 2026-12-16 대리 접수됐으며 C02는 미접수입니다. G02 산술 검산은 작성자 보고로, T04 독립 검증과 실기 검증은 미실행입니다.
 
 ### 04단계 할 일 · 가중치 평가
 
