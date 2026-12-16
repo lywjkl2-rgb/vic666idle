@@ -4,7 +4,7 @@ local output=print
 dofile("mock_scout.lua")
 local function val(v) return function() return v end end
 for _,name in ipairs({"UnitMoved","DiplomacyMeet","PlotVisibilityChanged",
-    "GameCoreEventPublishComplete","ImprovementRemovedFromMap"}) do
+    "GameCoreEventPublishComplete","ImprovementRemovedFromMap","PantheonFounded"}) do
     Events[name]={Add=function(fn) Events[name].fn=fn end}
 end
 LuaEvents={}
@@ -75,9 +75,15 @@ local function scan()
     Events.GameCoreEventPublishComplete.fn()
 end
 local function tick(n) for i=1,n do ContextPtr.fn(.25) end end
+-- C05: fixed clock; only evtick advances it, so frame ticks keep their own timing.
+local clock=100
+os.clock=function() return clock end
+local function evtick(n)
+    for i=1,n do clock=clock+.25 Events.GameCoreEventPublishComplete.fn() end
+end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C04"')==1)
+assert(count('"version":"C05"')==1)
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -138,6 +144,7 @@ scan()
 tick(6)
 assert(has(out[#out],'"sites":[]') and has(out[#out],'"hint":null'))
 assert(count('"tip":[0,0,"owner_mismatch","city_owner"]')==1)
+assert(count('"tip":[0,0,"not_foreign","own"]')==1)          -- C05: silent stage, construction text only
 cityOwner=1
 
 -- C04-1: each drop stage with coordinates.
@@ -190,6 +197,7 @@ tick(1)
 assert(count('"pantheon":null,"why":"closed"')==2)
 chooserCtl=true
 panel=true
+LuaEvents.PantheonChooser_OpenReligion.fn()                 -- Open() always fires it
 tick(1)
 assert(count('"pantheon":[[1,"B1"]]')==3)
 chosen=1                                                     -- confirmed; panel still sliding out
@@ -200,6 +208,45 @@ assert(count('"pantheon_chosen":[1,"B1"]')==1)
 tick(2)
 assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==3)
 
+-- C05: the live 14~17 turn log had no update-driven line at all. Reload into a game where
+-- SetUpdate frames never arrive; only GameCoreEventPublishComplete (no dt) and the clock run.
+turn=5
+chosen,can,panel,chooserCtl=-1,true,false,true
+local hide={hidden=true,set=0}
+ContextPtr.IsHidden=function() return hide.hidden end
+ContextPtr.SetHide=function(_,v) hide.hidden=v hide.set=hide.set+1 end
+local byIndex=0
+Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
+cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
+Events.LoadScreenClose.fn()
+assert(count('"turn":5,"version":"C05"')==1)
+assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
+assert(hide.set==1 and hide.hidden==false)
+evtick(5)
+assert(count('"turn":5,"ui":["update","event"]')==1)
+assert(count('"turn":5,"ui":["update","frame"]')==0)
+assert(count('"turn":5,"tip":[0,0,"matched",""]')==1 and byIndex>0)
+assert(count('"turn":5,"work":[1,0,0,"캠퍼스",1,"site"]')==1)   -- science 1 without frames
+assert(has(out[#out],'"hint":["로마","스털링","캠퍼스"]'))
+-- Pantheon by the chooser's own events, still no frames.
+assert(count('"turn":5,"ui":["PantheonChooser","/InGame/PantheonChooser"]')==1)
+panel=true
+LuaEvents.PantheonChooser_OpenReligion.fn()
+assert(count('"turn":5,"pantheon":[[1,"B1"]]')==1)
+chosen=2
+Events.PantheonFounded.fn(0)
+assert(count('"turn":5,"pantheon":null,"why":"chosen"')==1)
+assert(count('"turn":5,"pantheon_chosen":[2,"B2"]')==1)
+LuaEvents.PantheonChooser_CloseReligion.fn()
+evtick(2)
+assert(count('"turn":5,"pantheon_chosen"')==1)
+-- Camp and hut seen again after the reload; leaving sight is out only.
+assert(count('"turn":5,"point":["seen","camp",1,0,"new"]')==1)
+visible=false
+Events.PlotVisibilityChanged.fn()
+evtick(1)
+assert(count('"turn":5,"point":["out","camp",1,0,""]')==1 and count('"turn":5,"point":["gone"')==0)
+
 -- Every C03 line is valid single-line JSON for collector.py.
 for _,v in ipairs(extra) do
     assert(not v:find("\n",1,true) and v:find('^VIC666C03|{"turn":%d+,'),v)
@@ -207,4 +254,4 @@ end
 if os and os.getenv and os.getenv("VIC666_DEBUG") then
     for _,v in ipairs(extra) do output(v) end
 end
-output("C03 OK (C04 checks included, "..#extra.." C03 lines)")
+output("C03 OK (C04·C05 checks included, "..#extra.." C03 lines)")
