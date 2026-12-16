@@ -1,6 +1,16 @@
 # Civ6 Strategist · vic666idle
 
-문명 VI에서 플레이어가 실제로 얻은 정보를 바탕으로 중요한 선택과 그 근거를 한국어로 제안하는 무료 로컬 참모입니다. 현재는 설계 단계입니다.
+문명 VI에서 플레이어가 실제로 얻은 정보를 바탕으로 중요한 선택과 그 근거를 한국어로 제안하는 무료 로컬 참모입니다. [T01 실행 안내](docs/submissions/T01.md)에서 게임 없이 로그 수집기를 시험할 수 있습니다. 실제 게임 기록 7건을 확인했습니다. 설치된 모드는 이 폴더의 START.cmd에서 2번으로 감시합니다.
+
+## 04단계 T03.3 정찰 시험판
+
+[최신 ZIP](https://github.com/lywjkl2-rgb/vic666idle/archive/refs/heads/t03-scout.zip) · [인수인계와 평가 과제](docs/HANDOFF.md)
+
+[정찰 시험 순서](docs/submissions/T03.md) · 이 폴더의 START.cmd에서 최초 4번, 이후 2번입니다. 아래 기존 ZIP에는 정찰 모드가 없습니다.
+
+## 이전 T02 Windows 64비트 시험판
+
+[ZIP 내려받기](https://github.com/lywjkl2-rgb/vic666idle/archive/refs/heads/t02-windows.zip) → 압축 모두 풀기 → 게임 종료 후 **START.cmd** 실행 → **1** 선택. 게임의 추가 콘텐츠에서 VIC666 Collector (C01)을 켜고 싱글플레이를 시작합니다. [설치·점검 및 제거](docs/submissions/T02.md)
 
 ## 결과물 제출
 
