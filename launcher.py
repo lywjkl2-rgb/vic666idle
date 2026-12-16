@@ -16,6 +16,7 @@ from collector import Collector, Reader
 LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
 LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb12a2', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '2ecfcf7363763ca9368d95cb91538e66a080cdc8dedf2cdfbb0b2d9394806eac')
 LEGACY["T03.3"] = ('596e1a23663298f5a79ab7d091a8d222535e75cc23705e1489373731db0f68c4', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '31fafc5c63ec874de8e4ef835f6ebe792f236b3279e7e30d0538c123e3ee8b83')
+LEGACY["C03"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '976a692ab412934bdf1cf6865380b5edc9ad1e9d3da2e0d203eb5977bf3f6c91')
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -72,7 +73,7 @@ def install(game, mod=MOD):
                             (base/p).write_bytes(old[p])
                             (base/p).replace(target/p)
                         raise
-                return version+" 백업 완료 · C03 업데이트 완료"
+                return version+" 백업 완료 · C04 업데이트 완료"
         raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
     with tempfile.TemporaryDirectory(dir=mods) as stage:
         folder = Path(stage) / mod
@@ -167,12 +168,12 @@ def main():
     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C03 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("4  C04 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
     if choice == "4":
         print("C01", install(game))
-        print("C03", install(game, "VIC666Scout"))
+        print("C04", install(game, "VIC666Scout"))
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
         print(install(game), game / "Mods" / MOD)

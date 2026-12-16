@@ -105,7 +105,10 @@ class Collector:
                 event = json.loads(line.partition(b"VIC666C03|")[2], object_pairs_hook=unique_object)
                 if not isinstance(event, dict) or not scout.number(event.get("turn")):
                     return "C03 형식 오류"
-                return "C03 · " + json.dumps(event, ensure_ascii=False)
+                message = "C03 · " + json.dumps(event, ensure_ascii=False)
+                if "point" in event:
+                    message += scout.hut_event(self.db, self.segment, event["turn"], event["point"])
+                return message
             except (ValueError, RecursionError):
                 return "C03 형식 오류"
         if b"VIC666 Scout ready T03.3" in line:

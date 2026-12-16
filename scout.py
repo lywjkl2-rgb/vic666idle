@@ -77,6 +77,26 @@ def setup(db):
     db.execute("""CREATE TABLE IF NOT EXISTS scout(
       seq INTEGER PRIMARY KEY, segment TEXT NOT NULL, turn INTEGER NOT NULL, sample TEXT NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS scout_idx ON scout(segment,seq)")
+    # C04 sends transitions before the snapshot, which may itself be unchanged.
+    db.execute("""CREATE TABLE IF NOT EXISTS hut_state(
+        segment TEXT, turn INTEGER, x INTEGER, y INTEGER, action TEXT NOT NULL,
+        PRIMARY KEY(segment, turn, x, y))""")
+
+
+def hut_event(db, segment, turn, point):
+    if not isinstance(point, list) or len(point) not in (4, 5):
+        raise ValueError("point")
+    action, kind, x, y = point[:4]
+    if kind != "hut":
+        return ""
+    messages = {"out": "시야 이탈 · 추천 일시 숨김", "gone": "소멸 확인 · 추천 종료",
+                "seen": "발견", "back": "시야 복귀"}
+    if not (number(x) and number(y) and isinstance(action, str) and action in messages):
+        raise ValueError("hut")
+    with db:
+        db.execute("INSERT OR REPLACE INTO hut_state VALUES (?,?,?,?,?)",
+                   (segment, turn, x, y, action))
+    return f" · 부족 마을 ({x}, {y}) {messages[action]}"
 
 
 def save(db, segment, payload, unique):
@@ -151,8 +171,17 @@ def report(db, segment, turn):
         lines.append(f"  툴팁 {t}턴 · {civ} {city} · {work} 건설 중 표시 · 현재 상태 별도 확인")
         if t==turn and not any(names.get(seen[pos][0])==civ and seen[pos][2]==work for pos in current):
             advice.append((1,f"{city} {work} 툴팁 확인 · 직접 시야에서 재확인"))
+    # Only explicit transitions change memory. Distance always comes from a current sample.
+    huts = {(x,y): action for x,y,action in db.execute(
+        "SELECT x,y,action FROM hut_state WHERE segment=? AND turn<=? ORDER BY turn",
+        (segment, turn))}
+    for (x,y),action in huts.items():
+        if action == "out":
+            lines.append(f"  부족 마을 ({x}, {y}) · 시야 밖 · 추천 일시 숨김")
     if latest["turn"]==turn:
         for x,y,kind,d in latest.get("points",[]):
+            if kind=="hut" and huts.get((x,y)) in ("out", "gone"):
+                continue
             if kind=="hut" and d==0:
                 lines.append(f"  부족 마을 ({x}, {y}) · 내 유닛 도착 · 보상 미확인")
                 continue
