@@ -8,7 +8,7 @@
 |---|---|---|
 | Claude | `docs/submissions/C번호.md` | [C01 · 게임 수집기](https://github.com/lywjkl2-rgb/vic666idle/blob/c01-collector/docs/submissions/C01.md) · [PR #1](https://github.com/lywjkl2-rgb/vic666idle/pull/1) |
 | Gemini | `docs/submissions/G번호.md` | [G01 · 정찰에 따른 전략 평가](G01.md) |
-| ChatGPT / Codex | `docs/submissions/T번호.md` | `T01.md` · 구현 대기 |
+| ChatGPT / Codex | `docs/submissions/T번호.md` | [T01 · 수집기 및 검산](T01.md) · [T02 · Windows 실행기](T02.md) |
 
 ## 직접 올릴 때
 
