@@ -79,3 +79,17 @@ class Scouting(unittest.TestCase):
 
     def test_old_free_city(self):
         self.assertNotIn("자유 도시",self.feed(contacts=[[62,"minor","자유 도시"]],sites=[]))
+
+    def test_vatican_and_arrival(self):
+        msg=self.feed(v=2,contacts=[[3,"minor","바티칸 시국"]],sites=[],hint=None,
+                      lands=[[3,"바티칸 시국","바티칸 시국",2,4,False]],
+                      points=[[1,1,"hut",0],[3,3,"hut",-1]])
+        self.assertNotIn("바티칸 시국 바티칸 시국",msg)
+        self.assertIn("도착",msg)
+        self.assertNotIn("방문 경로",msg)
+
+    def test_diagnostics(self):
+        self.assertIn("T03.3",self.c.feed(b"VIC666 Scout ready T03.3"))
+        self.assertIn("경로",self.c.feed(b"VIC666 Scout tip missing"))
+        self.assertIn("식별 성공",self.c.feed(b"VIC666 Scout tip matched"))
+        self.assertEqual(self.db.execute("select count(*) from scout").fetchone()[0],0)

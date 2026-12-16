@@ -62,6 +62,17 @@ class Collector:
             return "접촉 확인 · 이름을 읽지 못한 대상이 있습니다"
         if b"VIC666 Scout tile error" in line:
             return "정찰 타일 일부 조회 실패 · Lua.log 확인"
+        if b"VIC666 Scout ready T03.3" in line:
+            return "T03.3 정찰 모드 로드"
+        if b"VIC666 Scout tip " in line:
+            code = line.partition(b"VIC666 Scout tip ")[2].strip()
+            return "툴팁 진단 · " + {
+                b"missing": "컨트롤 경로 미확인",
+                b"error": "UI 읽기 실패",
+                b"text": "화면 문구 읽기 성공",
+                b"format": "건설 문구의 소유자 또는 항목 식별 실패",
+                b"matched": "공사 문구 식별 성공",
+            }.get(code, "알 수 없는 상태")
         if b"VIC666 Scout ready T03.2" in line:
             return "T03.2 정찰 모드 로드"
         if b"VIC666 Scout ready T03.1" in line:

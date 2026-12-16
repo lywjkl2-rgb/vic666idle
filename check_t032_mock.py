@@ -1,7 +1,8 @@
 import ctypes as c,sqlite3
 from pathlib import Path
 from collector import Collector
-l=c.CDLL(r'C:\Program Files\obs-studio\bin\64bit\lua51.dll')
+import os
+l=c.CDLL(os.environ['VIC666_LUA51'])
 l.luaL_newstate.restype=c.c_void_p
 l.lua_tolstring.restype=c.c_char_p
 s=c.c_void_p(l.luaL_newstate())
@@ -35,7 +36,10 @@ Map.GetPlot=function(x,y)
 end
 local tip=false
 ContextPtr.LookUpControl=function(self,path)
- return {IsHidden=function() return not tip end,GetText=val("초원[NEWLINE]소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1 과학")}
+ if path:find("TooltipMain/InfoStack/PlotDetails",1,true) then
+   return {GetText=val("초원[NEWLINE]소유자 : [COLOR_BLUE]스코틀랜드 [ENDCOLOR](스털링)\\r\\n[ICON_SCIENCE] 캠퍼스 (건설 중)[NEWLINE]1 과학")}
+ end
+ if path:match("TooltipMain$") then return {IsHidden=function() return not tip end} end
 end
 """+Path("mod/VIC666Scout/UI/VIC666Scout.lua").read_text(encoding="utf8")+"""
 Events.LoadScreenClose.fn()

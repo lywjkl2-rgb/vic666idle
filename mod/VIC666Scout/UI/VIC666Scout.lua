@@ -89,18 +89,43 @@ end
 -- For fogged tiles only consume text already shown by the Korean UI.
 -- No plot data, mouse position or full tooltip is logged.
 local hint = "null"
+local reported={}
+local function note(code)
+    if not reported[code] then
+        reported[code]=true
+        print("VIC666 Scout tip "..code)
+    end
+end
+
+local function lookup(path)
+    local ok,control=pcall(function() return ContextPtr:LookUpControl(path) end)
+    if ok then return control end
+end
+
 local function readTip()
-    local root=ContextPtr:LookUpControl("/InGame/PlotToolTip/TooltipMain")
-    if not root or root:IsHidden() or (root.GetAlpha and root:GetAlpha()<0.9) then return "null" end
-    local ctl=ContextPtr:LookUpControl("/InGame/PlotToolTip/PlotDetails")
-    local text=ctl and ctl:GetText()
-    if not text then return "null" end
-    text=text:gsub("%[NEWLINE%]","\n"):gsub("%[COLOR_[^%]]*%]",""):gsub("%[ENDCOLOR%]","")
-    local civ,city=text:match("소유자:%s*([^%(\n]+)%(([^%)\n]+)%)")
-    local work=text:match("\n([^\n]+)%s+%(건설 중%)")
-    if not (civ and city and work) then return "null" end
+    local root,ctl
+    for _,base in ipairs({"/InGame/PlotToolTip/","../PlotToolTip/"}) do
+        root=lookup(base.."TooltipMain")
+        if root then
+            if root:IsHidden() then return "null" end
+            ctl=lookup(base.."PlotDetails") or lookup(base.."TooltipMain/InfoStack/PlotDetails")
+            if ctl then break end
+        end
+    end
+    if not ctl then note("missing") return "null" end
+    local text=ctl:GetText()
+    if not text or text=="" then return "null" end
+    note("text")
+    text=text:gsub("%[NEWLINE%]","\n"):gsub("\r","\n"):gsub("%[[^%]]+%]",""):gsub("﻿",""):gsub(" "," ")
+    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
+    if not work then return "null" end
+    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
     local a,b,c=quote(civ),quote(city),quote(work)
-    if a and b and c then return "["..a..","..b..","..c.."]" end
+    if a and b and c then
+        note("matched")
+        return "["..a..","..b..","..c.."]"
+    end
+    note("format")
     return "null"
 end
 
@@ -180,12 +205,14 @@ local function met(a,b)
 end
 local elapsed=0
 local function update(dt)
-    if type(dt)=="number" then
+    if type(dt)=="number" and not GameConfiguration.IsHotseat() and not GameConfiguration.IsAnyMultiplayer()
+        and Players[Game.GetLocalPlayer()] and Players[Game.GetLocalPlayer()]:IsTurnActive() then
         elapsed=elapsed+dt
         if elapsed>=0.25 then
             elapsed=0
             local ok,value=pcall(readTip)
-            if ok and value~=hint then
+            if not ok then note("error") value="null" end
+            if value~=hint then
                 hint=value
                 if value~="null" then pending=true end
             end
@@ -194,11 +221,11 @@ local function update(dt)
     if pending then refresh() end
 end
 Events.LoadScreenClose.Add(refresh)
-Events.LocalPlayerTurnBegin.Add(refresh)
+Events.LocalPlayerTurnBegin.Add(function() hint="null" refresh() end)
 Events.UnitMoveComplete.Add(queue)
 Events.UnitMoved.Add(queue)
 Events.DiplomacyMeet.Add(met)
 Events.PlotVisibilityChanged.Add(dirty)
 Events.GameCoreEventPublishComplete.Add(function() update() end)
 ContextPtr:SetUpdate(update)
-print("VIC666 Scout ready T03.2")
+print("VIC666 Scout ready T03.3")

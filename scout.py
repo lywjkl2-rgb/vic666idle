@@ -143,7 +143,8 @@ def report(db, segment, turn):
             continue
         status="공식 조우 전" if pid not in contacts else "조우 확인"
         what="도심" if center else "영토"
-        lines.append(f"  {names[pid]} {city} · {what} ({x}, {y}) 관측 {t}턴 · {status}")
+        title = names[pid] if not city or names[pid] == city else f"{names[pid]} {city}"
+        lines.append(f"  {title} · {what} ({x}, {y}) 관측 {t}턴 · {status}")
         if pid not in contacts:
             advice.append((2,f"{names[pid]} 영토 식별 · 공식 접촉 여부 확인"))
     for (civ,city,work),t in sorted(tips.items()):
@@ -152,11 +153,16 @@ def report(db, segment, turn):
             advice.append((1,f"{city} {work} 툴팁 확인 · 직접 시야에서 재확인"))
     if latest["turn"]==turn:
         for x,y,kind,d in latest.get("points",[]):
+            if kind=="hut" and d==0:
+                lines.append(f"  부족 마을 ({x}, {y}) · 내 유닛 도착 · 보상 미확인")
+                continue
             score=weight(kind,d)
             name,ref,action = (("부족 마을","내 유닛","방문 경로 검토") if kind=="hut"
                                else ("야만인 주둔지","내 도시","인근 도시 안전 확인"))
             distance=f"가장 가까운 {ref}에서 {d}칸" if d>=0 else "거리 미상"
             lines.append(f"  {name} ({x}, {y}) · {distance} · 시험 가중치 {score}")
+            if d < 0:
+                continue
             advice.append((2-score/3,f"{name} ({x}, {y}) · {action}"))
     for pid,(first,k,n) in contacts.items():
         if k=="major" and first==turn:
