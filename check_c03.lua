@@ -1,10 +1,15 @@
--- From repository root: texlua check_c03.lua (or lua check_c03.lua)
+-- From repository root: lua check_c03.lua (Lua 5.1; texlua also works)
+-- Set VIC666_DEBUG=1 to print every VIC666C03 line.
 local output=print
 dofile("mock_scout.lua")
 local function val(v) return function() return v end end
 for _,name in ipairs({"UnitMoved","DiplomacyMeet","PlotVisibilityChanged",
     "GameCoreEventPublishComplete","ImprovementRemovedFromMap"}) do
     Events[name]={Add=function(fn) Events[name].fn=fn end}
+end
+LuaEvents={}
+for _,name in ipairs({"PantheonChooser_OpenReligion","PantheonChooser_CloseReligion"}) do
+    LuaEvents[name]={Add=function(fn) LuaEvents[name].fn=fn end}
 end
 local extra={}
 local capture=print
@@ -19,7 +24,7 @@ local function count(part)
     for _,v in ipairs(extra) do if has(v,part) then n=n+1 end end
     return n
 end
-local visible,owner,cityOwner,imp=true,1,1,1
+local visible,owner,cityOwner,imp,camp=true,1,1,1,2
 local broken=false
 GameInfo.Improvements={[1]={ImprovementType="IMPROVEMENT_GOODY_HUT"},
                        [2]={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP"}}
@@ -28,31 +33,41 @@ PlayersVisibility[0].IsVisible=function(_,x) return visible and x<2 end
 Map.GetPlot=function(x,y)
     if not visible or x>=2 then hiddenReads=hiddenReads+1 error("fog") end
     return {GetOwner=function() return owner end,GetX=val(x),GetY=val(y),GetIndex=val(x),
-        GetImprovementType=function() if broken then error("fixture") end return x==0 and imp or 2 end,
+        GetImprovementType=function() if broken then error("fixture") end return x==0 and imp or camp end,
         IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1)}
 end
 Cities.GetPlotPurchaseCity=val({GetOwner=function() return cityOwner end,GetName=val("스털링"),
     GetDistricts=val({IsComplete=val(false)})})
 GameInfo.Districts[3].InternalOnly=0
-UI={GetCursorPlotID=val(0)}
-local panel,can,chosen,reads=false,false,-1,0
+local cursorId=0
+UI={GetCursorPlotID=function() return cursorId end}
+local panel,can,chosen,reads,chooserCtl=false,false,-1,0,true
 Players[0].GetReligion=val({GetPantheon=function() return chosen end,CanCreatePantheon=function() return can end})
 Game.GetReligion=val({IsInSomePantheon=function(_,i) return i==2 end,
                        IsInSomeReligion=function(_,i) return i==3 end})
-GameInfo.Beliefs=function()
-    reads=reads+1
-    local i=0
-    return function()
-        i=i+1
-        if i<=4 then return {Index=i,Name="B"..i,BeliefClassType=i==4 and "OTHER" or "BELIEF_CLASS_PANTHEON"} end
-    end
-end
+local function belief(i) return {Index=i,Name="B"..i,BeliefClassType=i==4 and "OTHER" or "BELIEF_CLASS_PANTHEON"} end
+-- Like the game: iterable and indexable.
+GameInfo.Beliefs=setmetatable({},{
+    __call=function()
+        reads=reads+1
+        local i=0
+        return function()
+            i=i+1
+            if i<=4 then return belief(i) end
+        end
+    end,
+    __index=function(_,i) if type(i)=="number" and i>=1 and i<=4 then return belief(i) end end})
 local tip=true
+local TEXT="소유자: 로마(스털링)[NEWLINE]------------------[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학"
+local tipText=TEXT
 ContextPtr.LookUpControl=function(_,path)
-    if path:match("PantheonChooser$") then return {IsHidden=function() return not panel end} end
+    if path:match("PantheonChooser$") then
+        if chooserCtl then return {IsHidden=function() return not panel end} end
+        return nil
+    end
     if path:match("TooltipMain$") then return {IsHidden=function() return not tip end} end
     if path:match("PlotDetails$") then
-        return {GetText=val("소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1 [ICON_SCIENCE]과학")}
+        return {GetText=function() return tipText end}
     end
 end
 local function scan()
@@ -62,35 +77,57 @@ end
 local function tick(n) for i=1,n do ContextPtr.fn(.25) end end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
+assert(count('"version":"C04"')==1)
+
+-- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
 assert(has(out[#out],'"hint":null'))
 tick(2)
 assert(has(out[#out],'"hint":["로마","스털링","캠퍼스"]'))
-assert(count('"캠퍼스",1,"site"')==1)
+assert(count('"캠퍼스",1,"site"')==1)                       -- science 1 parsed from "1<icon>과학"
+assert(count('"ui":["PlotToolTip","/InGame/PlotToolTip/"]')==1)
+assert(count('"tip":[0,0,"matched",""]')==1)
 tip=false
 tick(1)
 assert(has(out[#out],'"hint":null'))
 tip=true
 tick(5)
+assert(count('"tip":[0,0,"matched",""]')==1)                -- once per turn per tile
+
+-- C04-2: leaving sight is "out", never "gone"; fogged plots are not read.
 visible=false
 imp=-1
 scan()
 tick(6)
 assert(has(out[#out],'"points":[]') and has(out[#out],'"hint":null'))
 assert(count('"gone"')==0 and hiddenReads==0)
+assert(count('"point":["out","hut",0,0,""]')==1 and count('"point":["out","camp",1,0,""]')==1)
+-- C04-1: fog stage with the cursor coordinates while the tooltip shows construction.
+assert(count('"tip":[0,0,"fog","work"]')==1)
 visible=true
 broken=true
 scan()
 assert(has(out[#out],'"district","캠퍼스",false') and count('"gone"')==0)
+assert(count('"back"')==0)                                  -- unreadable is not "back"
 broken=false
 imp=999
 scan()
 assert(count('"gone"')==0)
+assert(count('"point":["back","camp",1,0,""]')==1 and count('"back","hut"')==0)
 imp=-1
 Events.ImprovementRemovedFromMap.fn()
 Events.GameCoreEventPublishComplete.fn()
 scan()
 assert(count('"gone","hut"')==1 and count('"seen","camp"')==1)
+assert(count('"point":["gone","hut",0,0,"on_return"]')==1)  -- vanished while out of sight
+camp=-1
+scan()
+assert(count('"point":["gone","camp",1,0,"in_sight"]')==1)  -- vanished while in sight
+scan()
+tick(2)
+assert(count('"gone"')==2 and count('"out"')==2)            -- each exactly once
+
+-- Owner filter (C03), now with the tooltip stage.
 owner=0
 scan()
 tick(6)
@@ -100,14 +137,74 @@ cityOwner=0
 scan()
 tick(6)
 assert(has(out[#out],'"sites":[]') and has(out[#out],'"hint":null'))
+assert(count('"tip":[0,0,"owner_mismatch","city_owner"]')==1)
+cityOwner=1
+
+-- C04-1: each drop stage with coordinates.
+local function stage(text,part)
+    tipText=text
+    tick(1)
+    assert(count(part)==1,part)
+end
+stage("",'"tip":[0,0,"text_empty",""]')
+stage("소유자: 로마(스털링)[NEWLINE]초원",'"tip":[0,0,"no_work",""]')
+stage("소유자: 로마(스털링)[NEWLINE]캠퍼스 건설 중",'"tip":[0,0,"parse_fail","work"]')
+stage("초원[NEWLINE]캠퍼스 (건설 중)",'"tip":[0,0,"parse_fail","owner"]')
+stage("소유자: 로마(에든버러)[NEWLINE]캠퍼스 (건설 중)",'"tip":[0,0,"owner_mismatch","city_name"]')
+stage("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)",'"tip":[0,0,"owner_mismatch","civ_name"]')
+tipText=TEXT
+tick(3)                                                      -- first poll starts the clock: 0.5 s
+cursorId=1                                                   -- move before one second
+tick(1)
+assert(count('"tip":[0,0,"dwell_short","moved@0.50"]')==1)
+tick(4)
+assert(count('"tip":[1,0,"matched",""]')==1)                -- the new tile is accepted
+cursorId=0
+tick(1)
+tip=false
+tick(1)
+assert(count('"tip":[0,0,"dwell_short","lost:hidden@')==1)  -- tooltip vanished first
+tip=true
+
+-- C04-3: pantheon candidates only while the chooser is open, null with a reason.
+assert(count('"ui":["PantheonChooser","/InGame/PantheonChooser"]')==1)
 assert(reads==0)
 panel=true
 tick(1)
-assert(reads==0)
+assert(reads==0)                                             -- open but cannot found yet
 can=true
 tick(2)
 assert(count('"pantheon":[[1,"B1"]]')==1 and reads==2)
-chosen=1
+panel=false
+tick(1)
+assert(count('"pantheon":null,"why":"closed"')==1 and reads==2)
+-- Control not found: no-chooser, then the chooser's own events.
+chooserCtl=false
+tick(1)
+assert(count('"ui":["PantheonChooser","missing"]')==1)
+LuaEvents.PantheonChooser_OpenReligion.fn()
+tick(1)
+assert(count('"ui":["PantheonChooser","event"]')==1 and count('"pantheon":[[1,"B1"]]')==2)
+LuaEvents.PantheonChooser_CloseReligion.fn()
+tick(1)
+assert(count('"pantheon":null,"why":"closed"')==2)
+chooserCtl=true
+panel=true
+tick(1)
+assert(count('"pantheon":[[1,"B1"]]')==3)
+chosen=1                                                     -- confirmed; panel still sliding out
+local before=reads
 tick(2)
-assert(reads==2 and count('"pantheon":null')==1)
-output("C03 OK")
+assert(reads==before and count('"pantheon":null,"why":"chosen"')==1)
+assert(count('"pantheon_chosen":[1,"B1"]')==1)
+tick(2)
+assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==3)
+
+-- Every C03 line is valid single-line JSON for collector.py.
+for _,v in ipairs(extra) do
+    assert(not v:find("\n",1,true) and v:find('^VIC666C03|{"turn":%d+,'),v)
+end
+if os and os.getenv and os.getenv("VIC666_DEBUG") then
+    for _,v in ipairs(extra) do output(v) end
+end
+output("C03 OK (C04 checks included, "..#extra.." C03 lines)")
