@@ -7,6 +7,7 @@
 | [C01](https://github.com/lywjkl2-rgb/vic666idle/pull/1) | Claude 직접 제출, 별도 브랜치 | Lua 출력 형식 대조 완료, 연속 3턴 실기 미확인 |
 | [G01](submissions/G01.md) | Gemini 작성, 사용자 전달, ChatGPT 대리 등록 | 표 21개 재현, 사례 2 감쇠 조건과 실제 규칙 확인 필요 |
 | [T01](submissions/T01.md) | 구현 및 합성 테스트 8개 통과 | C01 연동 실기 확인 |
+| [T02](submissions/T02.md) | Windows 실행기와 C01·T01 통합 시험판 | 첫 다운로드와 실제 싱글플레이 3턴 확인 필요 |
 
 G01의 관측 필드는 후속 확장 제안입니다. 현재 턴 시작 기록의 네 필드는 유지합니다.
 
