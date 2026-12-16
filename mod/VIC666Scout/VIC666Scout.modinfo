@@ -1,8 +1,8 @@
-<Mod id="9da893e2-56f9-4d88-8481-43780fbc940a" version="3">
+<Mod id="9da893e2-56f9-4d88-8481-43780fbc940a" version="4">
  <Properties>
-  <Name>VIC666 Scout (T03.3)</Name>
+  <Name>VIC666 Scout (C03)</Name>
   <Teaser>Read-only scouting observations. Enable alongside C01.</Teaser>
-  <Description>Single player. Records visible sites and known contacts to Lua.log.</Description>
+  <Description>Single player. Records visible sites, known contacts, visible camps and huts, and own pantheon options to Lua.log.</Description>
   <Authors>vic666idle</Authors>
   <CompatibleVersions>2.0</CompatibleVersions>
   <AffectsSavedGames>0</AffectsSavedGames>
