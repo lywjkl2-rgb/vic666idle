@@ -1,0 +1,196 @@
+"""Windows C01 + T01 launcher. No system installation or admin access."""
+import ctypes
+import hashlib
+import os
+import sqlite3
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from contextlib import closing
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from collector import Collector, Reader
+
+LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
+MOD = "VIC666Collector"
+FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
+SOURCE = ROOT / "mod" / MOD
+
+
+def documents():
+    buf = ctypes.create_unicode_buffer(32768)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) != 0:
+        raise OSError("Windows 문서 폴더를 확인할 수 없습니다.")
+    return Path(buf.value)
+
+
+def install(game, mod=MOD):
+    source = ROOT / "mod" / mod
+    files = tuple(p.replace(MOD, mod) for p in FILES)
+    mods = game / "Mods"
+    if not game.is_dir():
+        raise FileNotFoundError("문명 VI 폴더를 찾지 못했습니다. 게임을 먼저 실행해 주세요.")
+    mods.mkdir(exist_ok=True)
+    target = mods / mod
+    if target.exists():
+        if all((target / p).is_file() and (target / p).read_bytes() == (source / p).read_bytes()
+               for p in files):
+            return "기존 모드 일치"
+        if mod == "VIC666Scout" and all((target / p).is_file() for p in files):
+            old = {p:(target/p).read_bytes() for p in files}
+            digest = tuple(hashlib.sha256(data).hexdigest() for data in old.values())
+            version = next((v for v,hashes in LEGACY.items() if hashes==digest), None)
+            if version:
+                backup = game / "VIC666-backups" / version
+                for p,data in old.items():
+                    dst = backup / p
+                    dst.parent.mkdir(exist_ok=True,parents=True)
+                    if not dst.exists():
+                        with dst.open("xb") as f:
+                            f.write(data)
+                    if dst.read_bytes()!=data:
+                        raise FileExistsError("이전 백업과 달라 중단했습니다.")
+                with tempfile.TemporaryDirectory(dir=game) as tmp:
+                    base=Path(tmp)
+                    for p in files:
+                        (base/p).parent.mkdir(parents=True,exist_ok=True)
+                        (base/p).write_bytes((source/p).read_bytes())
+                    changed=[]
+                    try:
+                        for p in files:
+                            if (target/p).read_bytes()!=old[p]:
+                                raise FileExistsError("설치 중 파일이 변경됐습니다.")
+                            if (base/p).read_bytes()!=old[p]:
+                                (base/p).replace(target/p)
+                                changed.append(p)
+                    except OSError:
+                        for p in reversed(changed):
+                            (base/p).write_bytes(old[p])
+                            (base/p).replace(target/p)
+                        raise
+                return version+" 백업 완료 · T03.2 업데이트 완료"
+        raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
+    with tempfile.TemporaryDirectory(dir=mods) as stage:
+        folder = Path(stage) / mod
+        (folder / "UI").mkdir(parents=True)
+        for p in files:
+            (folder / p).write_bytes((source / p).read_bytes())
+        folder.rename(target)
+    return "설치 완료"
+
+
+def check():
+    for p in FILES[:2]:
+        ET.parse(ROOT / "mod" / "VIC666Scout" / p.replace(MOD, "VIC666Scout"))
+    for p in FILES[:2]:
+        ET.parse(SOURCE / p)
+    assert "VIC666|" in (SOURCE / FILES[2]).read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as temp:
+        game = Path(temp)
+        assert install(game, "VIC666Scout") == "설치 완료"
+        assert install(game) == "설치 완료"
+        assert install(game) == "기존 모드 일치"
+        demo = game / "Mods" / MOD / FILES[2]
+        demo.write_bytes(b"modified")
+        try:
+            install(game)
+        except FileExistsError:
+            assert demo.read_bytes() == b"modified"
+        else:
+            raise RuntimeError("덮어쓰기 보호 실패")
+        with closing(sqlite3.connect(game / "sample.db")) as db:
+            result = list(Reader(Collector(db)).poll(ROOT / "sample.txt", live=False))
+            assert result == ["구간 시작", "저장", "저장", "중복", "저장"]
+            rows = db.execute("SELECT turn,cities FROM turns ORDER BY turn").fetchall()
+            assert rows == [(1, 0), (2, 1), (3, 1)]
+    print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장")
+
+
+def watch(path, database, limit=None):
+    import time
+    database.parent.mkdir(parents=True, exist_ok=True)
+    print("감시 중 · Ctrl+C 종료", path, "\nDB", database, flush=True)
+    with closing(sqlite3.connect(database)) as db:
+        reader = Reader(Collector(db))
+        while True:
+            try:
+                for status in reader.poll(path):
+                    c = reader.collector
+                    if status == "저장":
+                        cities = db.execute("SELECT cities FROM turns WHERE segment=? AND turn=?",
+                                            (c.segment, c.current)).fetchone()[0]
+                        print(f"{c.segment[:8]} · {c.current}턴 · 내 도시 {cities}개", flush=True)
+                    else:
+                        print(c.segment[:8], status, flush=True)
+            except FileNotFoundError:
+                pass
+            if limit is not None:
+                limit -= 1
+                if limit <= 0:
+                    return
+            time.sleep(0.5)
+
+
+def choose_log(game, local, profile_local=None):
+    modern = local / "Firaxis Games" / game.name / "Logs" / "Lua.log"
+    legacy = game / "Logs" / "Lua.log"
+    # Keep the modern path on ties, or while waiting for the first game.
+    candidates = [modern]
+    if profile_local and profile_local != local:
+        candidates.append(profile_local / modern.relative_to(local))
+    candidates.append(legacy)
+    existing = [p for p in candidates if p.is_file()]
+    return max(existing, key=lambda p: p.stat().st_mtime_ns, default=modern)
+
+
+def default_log(game):
+    buf = ctypes.create_unicode_buffer(32768)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 28, None, 0, buf) == 0:
+        local = Path(buf.value)
+    else:
+        local = Path.home() / "AppData" / "Local"
+    return choose_log(game, local, Path.home() / "AppData" / "Local")
+
+
+def main():
+    check()
+    game = documents() / "My Games" / "Sid Meier's Civilization VI"
+    log = default_log(game)
+    print("자동 선택 로그", log)
+    print("게임 폴더", game, "\n로그 파일", "발견" if log.is_file() else "대기")
+    if "--check" in sys.argv:
+        return
+    print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
+    print("2  기존 모드로 기록 시작")
+    print("3  다른 Lua.log 경로로 기록 시작")
+    print("4  T03.2 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("0  종료")
+    choice = input("번호 선택 > ").strip()
+    if choice == "4":
+        print("C01", install(game))
+        print("T03.2", install(game, "VIC666Scout"))
+        print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (T03.2)을 모두 켜세요.")
+    elif choice == "1":
+        print(install(game), game / "Mods" / MOD)
+        print("문명 VI → 추가 콘텐츠 → 모드에서 VIC666 Collector (C01)을 켜고 싱글플레이를 시작하세요.")
+    elif choice == "3":
+        log = Path(input("Lua.log 전체 경로 > ").strip().strip('"'))
+        if log.name.lower() != "lua.log" or not log.is_file():
+            raise FileNotFoundError("선택한 Lua.log를 찾지 못했습니다.")
+    elif choice != "2":
+        return
+    if choice != "3":
+        log = default_log(game)
+    watch(log, Path.home() / ".vic666" / "turns.db")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("기록 종료")
+    except (OSError, sqlite3.Error, ET.ParseError) as error:
+        print("실행 오류", error)
+        sys.exit(1)

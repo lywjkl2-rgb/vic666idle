@@ -1,0 +1,15 @@
+<Mod id="9da893e2-56f9-4d88-8481-43780fbc940a" version="2">
+ <Properties>
+  <Name>VIC666 Scout (T03.2)</Name>
+  <Teaser>Read-only scouting observations. Enable alongside C01.</Teaser>
+  <Description>Single player. Records visible sites and known contacts to Lua.log.</Description>
+  <Authors>vic666idle</Authors>
+  <CompatibleVersions>2.0</CompatibleVersions>
+  <AffectsSavedGames>0</AffectsSavedGames>
+ </Properties>
+ <InGameActions>
+  <AddUserInterfaces id="VIC666_Scout_UI"><Properties><Context>InGame</Context></Properties><File>UI/VIC666Scout.xml</File></AddUserInterfaces>
+  <ImportFiles id="VIC666_Scout_Import"><File>UI/VIC666Scout.xml</File><File>UI/VIC666Scout.lua</File></ImportFiles>
+ </InGameActions>
+ <Files><File>UI/VIC666Scout.xml</File><File>UI/VIC666Scout.lua</File></Files>
+</Mod>
