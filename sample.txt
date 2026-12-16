@@ -1,0 +1,5 @@
+VIC666Collector: vic666 collector loaded (C01 v0.1)
+VIC666Collector: VIC666|{"v":1,"kind":"turn_start","turn":1,"cities":0}
+VIC666Collector: VIC666|{"v":1,"kind":"turn_start","turn":2,"cities":1}
+VIC666Collector: VIC666|{"v":1,"kind":"turn_start","turn":2,"cities":1}
+VIC666Collector: VIC666|{"v":1,"kind":"turn_start","turn":3,"cities":1}
