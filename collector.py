@@ -3,11 +3,16 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 import time
 import uuid
 import scout
 from contextlib import closing
 from pathlib import Path
+
+# Gemini's modules use top-level imports from src.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+import c03_adapter
 
 PREFIX = b"VIC666|"
 LOADED = b"vic666 collector loaded (C01 v0.1)"
@@ -49,13 +54,44 @@ class Collector:
     def reset(self):
         self.segment = uuid.uuid4().hex
         self.latest = -1
+        self.last_evaluation = None
+
+    def evaluate_latest(self, **options):
+        """Evaluate only the current segment's last saved scout sample."""
+        row = self.db.execute(
+            "SELECT sample FROM scout WHERE segment=? ORDER BY seq DESC LIMIT 1",
+            (self.segment,),
+        ).fetchone()
+        if row is None:
+            return None
+        d = json.loads(row[0])
+        met = {pid for pid, kind, _ in d["contacts"] if kind == "major"}
+        minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
+        owners = {land[0] for land in d.get("lands", ())} - minors
+        districts = {"캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT"}
+        points = d.get("points", ())
+        return c03_adapter.evaluate_c03_snapshot({
+            "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
+            "contacts": [{"civ_id": str(pid), "official_met": pid in met}
+                         for pid in sorted(met | owners)],
+            "sites": [{"owner": str(pid), "coord": (x, y), "district": districts.get(name, name),
+                       "status": "completed" if done else "under_construction"}
+                      for pid, x, y, kind, name, done in d["sites"] if kind == "district"],
+            "villages": [{"coord": (x, y), "distance": dist}
+                         for x, y, kind, dist in points if kind == "hut" and dist > 0],
+            "outposts": [{"coord": (x, y), "dist_city": dist}
+                         for x, y, kind, dist in points if kind == "camp" and dist >= 0],
+        }, **options)
 
     def feed(self, line):
         if scout.PREFIX in line:
             try:
-                return scout.save(self.db, self.segment, line.partition(scout.PREFIX)[2], unique_object)
+                result = scout.save(self.db, self.segment, line.partition(scout.PREFIX)[2], unique_object)
             except (ValueError, RecursionError):
                 return "정찰 거부"
+            if result not in ("정찰 중복", "정찰 역순 보류"):
+                self.last_evaluation = self.evaluate_latest()
+            return result
         if b"VIC666 Scout scan failed" in line:
             return "정찰 스캔 오류 · Lua.log에서 VIC666 Scout scan failed 확인"
         if b"VIC666 Scout missing public name" in line:
