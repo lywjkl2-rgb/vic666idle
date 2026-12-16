@@ -1,4 +1,6 @@
 -- Proposed read-only companion. Only visibility flags are read before IsVisible.
+-- C04: tooltip stages with coordinates, point sight exit/return, pantheon UI checks.
+local VERSION = "C04"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -36,7 +38,21 @@ local function distance(me,x,y,kind)
     return best
 end
 
-local reported, remembered = {}, {}
+local function gameTurn()
+    local turn=Game.GetCurrentGameTurn()
+    if GameCapabilities.HasCapability("CAPABILITY_DISPLAY_NORMALIZED_TURN") then
+        turn=turn-GameConfiguration.GetStartTurn()+1
+    end
+    return turn
+end
+
+-- One VIC666C03 line. body is the JSON members after "turn".
+local function event(body)
+    print('VIC666C03|{"turn":'..gameTurn()..','..body..'}')
+end
+
+-- reported/tipSeen reset every turn; remembered/inSight/uiSeen reset on load.
+local reported, remembered, inSight, tipSeen, uiSeen = {}, {}, {}, {}, {}
 local function note(code)
     if not reported[code] then
         reported[code]=true
@@ -44,7 +60,16 @@ local function note(code)
     end
 end
 
--- Unknown reads and fog never clear a remembered observation.
+-- Which UI path answered, once per load and per result.
+local function uiPath(name,where)
+    local key=name..":"..where
+    if not uiSeen[key] then
+        uiSeen[key]=true
+        event(string.format('"ui":["%s","%s"]',name,where))
+    end
+end
+
+-- Returns true only for a definite read. Unknown reads never change memory.
 local function point(p,me,points,changes)
     if not p.GetImprovementType then return end
     local i=p:GetImprovementType()
@@ -63,19 +88,41 @@ local function point(p,me,points,changes)
     if remembered[key]~=k then
         table.insert(changes,{key=key,old=remembered[key],new=k})
     end
+    return true
 end
 
-local function publishChanges(turn,changes)
+-- point: [action, kind, x, y, detail]
+--   seen  kind first read on a visible tile                  detail "new"
+--   gone  remembered kind absent on a visible tile, once     detail "in_sight" | "on_return"
+--   out   remembered tile left current sight, kept in memory detail ""
+--   back  remembered tile visible again, same kind read      detail ""
+-- visibleNow[key] is "read" (definite read), "unread" (visible, read failed) or nil (not visible).
+local function publishChanges(turn,changes,visibleNow)
+    local function emit(action,kind,key,detail)
+        print(string.format('VIC666C03|{"turn":%d,"point":["%s","%s",%s,"%s"]}',turn,action,kind,key,detail))
+    end
+    local changed={}
     for _,c in ipairs(changes) do
-        for _,action in ipairs({"gone","seen"}) do
-            local kind=c.new
-            if action=="gone" then kind=c.old end
-            if kind then
-                print(string.format('VIC666C03|{"turn":%d,"point":["%s","%s",%s]}',
-                    turn,action,kind,c.key))
-            end
-        end
+        changed[c.key]=true
+        if c.old then emit("gone",c.old,c.key,inSight[c.key]==true and "in_sight" or "on_return") end
+        if c.new then emit("seen",c.new,c.key,"new") end
         remembered[c.key]=c.new
+        inSight[c.key]=c.new and true or nil
+    end
+    local keys={}
+    for key in pairs(remembered) do
+        if not changed[key] then table.insert(keys,key) end
+    end
+    table.sort(keys)
+    for _,key in ipairs(keys) do
+        local state=visibleNow[key]
+        if state=="read" then
+            if inSight[key]==false then emit("back",remembered[key],key,"") end
+            inSight[key]=true
+        elseif state==nil and inSight[key]~=false then
+            emit("out",remembered[key],key,"")
+            inSight[key]=false
+        end
     end
 end
 
@@ -121,115 +168,205 @@ local function site(p, known, me, lands)
 end
 
 local hint, candidate, held = "null", nil, 0
-local lastPantheon, lastDetail, lastCursor
+local lastPantheon, lastChosen, chooserEvent, lastDetail, lastCursor
 local function lookup(path)
     local ok,control=pcall(function() return ContextPtr:LookUpControl(path) end)
     if ok then return control end
 end
 
-local function cursor(me)
+-- Tooltip stage log: tip [x, y, stage, detail]. Once per turn per tile, stage and detail.
+-- suffix is printed but not part of the once-per-turn key.
+local tipStage = "none"
+local function tipLog(x,y,stage,detail,suffix)
+    tipStage=stage
+    detail=detail or ""
+    local key=x..","..y..","..stage..","..detail
+    if tipSeen[key] then return end
+    tipSeen[key]=true
+    event(string.format('"tip":[%d,%d,"%s","%s"]',x,y,stage,detail..(suffix or "")))
+end
+
+-- Same contexts the game uses: /InGame/<LuaContext>/<control>, containers skipped.
+local function tooltip()
+    for _,base in ipairs({"/InGame/PlotToolTip/","../PlotToolTip/"}) do
+        local root=lookup(base.."TooltipMain")
+        if root then
+            local ctl=lookup(base.."PlotDetails") or lookup(base.."TooltipMain/InfoStack/PlotDetails")
+            if ctl then
+                uiPath("PlotToolTip",base)
+                return root,ctl
+            end
+        end
+    end
+    uiPath("PlotToolTip","missing")
+end
+
+local function normalize(text)
+    return (text:gsub("%[NEWLINE%]","\n"):gsub("\r","\n"):gsub("%[[^%]]+%]","")
+        :gsub("\239\187\191",""):gsub("\194\160"," "))
+end
+
+-- Stages, in order: fog, missing, text_empty, no_work, parse_fail, owner_mismatch,
+-- then sampleTip adds dwell_short or matched. Fogged plots are never read.
+local function readTip(me)
+    tipStage="cursor"
     local id=UI and UI.GetCursorPlotID and UI.GetCursorPlotID()
     local width,height=Map.GetGridSize()
     if type(id)~="number" or id<0 or id>=width*height then note("cursor") return end
     local x,y=id%width,math.floor(id/width)
-    if not PlayersVisibility[me]:IsVisible(x,y) then note("fog") return end
-    local plot=Map.GetPlot(x,y)
-    local owner=plot:GetOwner()
-    if not owner or owner<0 or owner==me or excluded(owner) then return end
-    return plot,owner
-end
-
-local function readTip(me)
-    local plot,owner=cursor(me)
-    if not plot then return end
-    local root,ctl
-    for _,base in ipairs({"/InGame/PlotToolTip/","../PlotToolTip/"}) do
-        root=lookup(base.."TooltipMain")
-        if root then
-            if root:IsHidden()~=false then note("hidden") return end
-            ctl=lookup(base.."PlotDetails") or lookup(base.."TooltipMain/InfoStack/PlotDetails")
-            if ctl then break end
+    local root,ctl=tooltip()
+    local shown=root and root:IsHidden()==false
+    if not PlayersVisibility[me]:IsVisible(x,y) then
+        note("fog")
+        tipStage="fog"
+        if shown and ctl then
+            local text=ctl:GetText()
+            tipLog(x,y,"fog",(type(text)=="string" and text:find("(건설",1,true)) and "work" or "")
         end
-    end
-    if not ctl then note("missing") return end
-    local text=ctl:GetText()
-    if not text or text=="" then return end
-    note("text")
-    text=text:gsub("%[NEWLINE%]","\n"):gsub("\r","\n"):gsub("%[[^%]]+%]",""):gsub("﻿",""):gsub(" "," ")
-    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
-    if not work then return end
-    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
-    local a,b,c=quote(civ),quote(city),quote(work)
-    if not (a and b and c) then note("format") return end
-    local owning=Cities.GetPlotPurchaseCity(plot)
-    if not owning or (owning.GetOwner and owning:GetOwner()~=owner)
-        or quote(owning:GetName())~=b or publicName(PlayerConfigurations[owner])~=a then
-        note("owner-mismatch")
         return
     end
+    local plot=Map.GetPlot(x,y)
+    local owner=plot:GetOwner()
+    if not owner or owner<0 or owner==me or excluded(owner) then tipStage="not_foreign" return end
+    if not ctl then note("missing") tipLog(x,y,"missing","") return end
+    if not shown then note("hidden") tipStage="hidden" return end
+    local text=ctl:GetText()
+    if type(text)~="string" or text=="" then tipLog(x,y,"text_empty","") return end
+    note("text")
+    text=normalize(text)
+    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
+    if not work then
+        if text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
+        else tipLog(x,y,"no_work","") end
+        return
+    end
+    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
+    local a,b,c=quote(civ),quote(city),quote(work)
+    if not (a and b and c) then
+        note("format")
+        tipLog(x,y,"parse_fail",(a and b) and "label" or "owner")
+        return
+    end
+    local owning=Cities.GetPlotPurchaseCity(plot)
+    local why
+    if not owning then why="nocity"
+    elseif owning.GetOwner and owning:GetOwner()~=owner then why="city_owner"
+    elseif quote(owning:GetName())~=b then why="city_name"
+    elseif publicName(PlayerConfigurations[owner])~=a then why="civ_name" end
+    if why then
+        note("owner-mismatch")
+        tipLog(x,y,"owner_mismatch",why)
+        return
+    end
+    -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
     local science
     for line in text:gmatch("[^\n]+") do
-        local n=line:match("^%s*%+?([%d%.]+)%s*과학%s*$") or line:match("^%s*과학%s*:?%s*%+?([%d%.]+)%s*$")
+        local n=line:match("^%s*%+?(%d+%.?%d*)[^%d\n]-과학%s*$") or line:match("^%s*과학%s*:?%s*%+?(%d+%.?%d*)%s*$")
         if n then
             if science then science=nil break end
             science=n
         end
     end
+    tipStage="candidate"
     return {value="["..a..","..b..","..c.."]", id=plot:GetIndex(),owner=owner,
-        label=c,science=tonumber(science)}
+        label=c,science=tonumber(science),x=x,y=y}
 end
 
 -- Revalidate even on immediate event scans between UI polls.
+-- A candidate dropped before about one second is logged as dwell_short with the reason.
 local function sampleTip(me,dt)
     local ok,t=pcall(readTip,me)
-    if not ok then note("error") t=nil end
-    if not t or not candidate or candidate.id~=t.id or candidate.owner~=t.owner
-        or candidate.value~=t.value or candidate.science~=t.science then
-        held=0
-    else
+    if not ok then note("error") tipStage="error" t=nil end
+    local same=t and candidate and candidate.id==t.id and candidate.owner==t.owner
+        and candidate.value==t.value and candidate.science==t.science
+    if same then
         held=held+dt
+        t.accepted=candidate.accepted
+    else
+        if candidate and not candidate.accepted then
+            local why
+            if not t then why="lost:"..tipStage
+            elseif t.id==candidate.id then why="changed"
+            else why="moved" end
+            tipLog(candidate.x,candidate.y,"dwell_short",why,string.format("@%.2f",held))
+        end
+        held=0
     end
     candidate=t
-    if t and held>=1 then note("matched") return t.value end
+    if t and held>=1 then
+        if not t.accepted then
+            t.accepted=true
+            tipLog(t.x,t.y,"matched","")
+        end
+        note("matched")
+        return t.value
+    end
     return "null"
 end
 
-local function gameTurn()
-    local turn=Game.GetCurrentGameTurn()
-    if GameCapabilities.HasCapability("CAPABILITY_DISPLAY_NORMALIZED_TURN") then
-        turn=turn-GameConfiguration.GetStartTurn()+1
+-- Open state: chooser context control first, the chooser's own LuaEvents as fallback.
+local function chooserOpen()
+    for _,path in ipairs({"/InGame/PantheonChooser","../PantheonChooser"}) do
+        local panel=lookup(path)
+        if panel then
+            uiPath("PantheonChooser",path)
+            return panel:IsHidden()==false
+        end
     end
-    return turn
+    if chooserEvent~=nil then
+        uiPath("PantheonChooser","event")
+        return chooserEvent
+    end
+    uiPath("PantheonChooser","missing")
+    note("no-chooser")
 end
 
+-- Returns value, reason, own pantheon index (-1 if none).
+-- Candidates mirror PantheonChooser.CanSelectBelief and are read only while the chooser is open.
 local function pantheon(me)
-    local panel=lookup("/InGame/PantheonChooser") or lookup("../PantheonChooser")
-    if not panel then note("no-chooser") return "null" end
-    if panel:IsHidden()~=false then return "null" end
     local religion=Players[me]:GetReligion()
-    if religion:GetPantheon()>=0 or religion:CanCreatePantheon()~=true then return "null" end
+    local chosen=religion:GetPantheon()
+    if type(chosen)~="number" then chosen=-1 end
+    if chosen>=0 then return "null","chosen",chosen end
+    local open=chooserOpen()
+    if open==nil then return "null","no_chooser",chosen end
+    if not open then return "null","closed",chosen end
+    if religion:CanCreatePantheon()~=true then return "null","cannot",chosen end
     local world=Game.GetReligion()
     local choices={}
     for row in GameInfo.Beliefs() do
         local i=row.Index
         if row.BeliefClassType=="BELIEF_CLASS_PANTHEON"
-            and world:IsInSomePantheon(i)==false and world:IsInSomeReligion(i)==false then
+            and not world:IsInSomePantheon(i) and not world:IsInSomeReligion(i) then
             local name=quote(row.Name)
             if name then table.insert(choices,string.format('[%d,%s]',i,name)) end
         end
     end
     table.sort(choices)
-    return "["..table.concat(choices,",").."]"
+    return "["..table.concat(choices,",").."]","open",chosen
 end
 
 local function pollPantheon(me)
-    local ok,value=pcall(pantheon,me)
-    if not ok then note("pantheon-error") value="null" end
+    local ok,value,why,chosen=pcall(pantheon,me)
+    if not ok then note("pantheon-error") value,why,chosen="null","error",nil end
     if value~=lastPantheon then
         if lastPantheon or value~="null" then
-            print('VIC666C03|{"turn":'..gameTurn()..',"pantheon":'..value..'}')
+            if value=="null" then event('"pantheon":null,"why":"'..why..'"')
+            else event('"pantheon":'..value) end
         end
         lastPantheon=value
+    end
+    -- Own choice, once, when it changes after load. A save loaded with a pantheon prints nothing.
+    if chosen then
+        if lastChosen and chosen~=lastChosen and chosen>=0 then
+            local ok,name=pcall(function()
+                local row=GameInfo.Beliefs[chosen]
+                return row and quote(row.Name)
+            end)
+            if not ok or not name then name="null" end
+            event(string.format('"pantheon_chosen":[%d,%s]',chosen,name))
+        end
+        lastChosen=chosen
     end
 end
 
@@ -242,7 +379,7 @@ local function scan()
     if not vis or not dip then return end
     local turn=gameTurn()
     hint=sampleTip(me,0)
-    local changes={}
+    local changes, visibleNow={}, {}
     local contacts, known, sites, lands, points = {}, {}, {}, {}, {}
     local function add(group, kind)
         for _, player in ipairs(group) do
@@ -269,7 +406,9 @@ local function scan()
                 visible = visible + 1
                 revealed = revealed + 1
                 local plot=Map.GetPlot(x,y)
-                local good=pcall(point,plot,me,points,changes)
+                local good,read=pcall(point,plot,me,points,changes)
+                local key=x..","..y
+                if remembered[key] then visibleNow[key]=(good and read) and "read" or "unread" end
                 local ok,item=pcall(site,plot,known,me,lands)
                 if not good or not ok then
                     print("VIC666 Scout tile error",x,y)
@@ -291,7 +430,7 @@ local function scan()
         end
     end
     if hint=="null" then lastDetail=nil end
-    publishChanges(turn,changes)
+    publishChanges(turn,changes,visibleNow)
     local rows={}
     for _,v in pairs(lands) do table.insert(rows,v) end
     table.sort(rows)
@@ -336,11 +475,12 @@ local function update(dt)
     if pending then refresh() end
 end
 local function beginTurn()
-    reported,candidate,held,hint,elapsed,lastDetail,lastCursor={},nil,0,"null",0,nil,nil
+    reported,tipSeen,candidate,held,hint,elapsed,lastDetail,lastCursor={},{},nil,0,"null",0,nil,nil
     refresh()
 end
 Events.LoadScreenClose.Add(function()
-    remembered,last,lastPantheon={},nil,nil
+    remembered,inSight,uiSeen,last,lastPantheon,lastChosen={},{},{},nil,nil,nil
+    event('"version":"'..VERSION..'"')
     beginTurn()
 end)
 Events.LocalPlayerTurnBegin.Add(beginTurn)
@@ -352,5 +492,12 @@ Events.UnitMoved.Add(queue)
 Events.DiplomacyMeet.Add(met)
 Events.PlotVisibilityChanged.Add(dirty)
 Events.GameCoreEventPublishComplete.Add(function() update() end)
+-- The chooser fires these from Open() and Close(); used only when its control is not found.
+if LuaEvents then
+    pcall(function()
+        LuaEvents.PantheonChooser_OpenReligion.Add(function() chooserEvent=true end)
+        LuaEvents.PantheonChooser_CloseReligion.Add(function() chooserEvent=false end)
+    end)
+end
 ContextPtr:SetUpdate(update)
 print("VIC666 Scout ready C03")
