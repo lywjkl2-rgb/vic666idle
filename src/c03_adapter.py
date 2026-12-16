@@ -1,9 +1,9 @@
-"""C03-to-Evaluator Adapter (G04) for vic666idle.
+"""C03/C04-to-Evaluator Adapter (G04/G05) for vic666idle.
 
-Converts C03 live observation snapshots (Turns 15-17 schema: sites, foreign
-territory, city-states, tribal villages, pantheon status, seen/gone events)
-into evaluator.py inputs so ChatGPT (T04) can plug live DB records directly
-into the G01/G02 scoring engine without rewriting evaluation logic.
+Converts C03/C04 live observation snapshots (including VIC666C03 events:
+`tip`, `point`, `work`, `pantheon`, `pantheon_chosen`) into evaluator.py
+inputs so ChatGPT (T04/T05) can plug live DB/log records directly into the
+G01/G02 scoring engine without rewriting evaluation logic.
 """
 
 from __future__ import annotations
@@ -26,10 +26,37 @@ from evaluator import (
     validate_no_forbidden_keys,
 )
 
+# Maps C04 Lua belief names (Korean/English) to evaluator.py pantheon IDs.
+PANTHEON_NAME_TO_ID: Dict[str, str] = {
+    "대장간의 신": "god_of_the_forge",
+    "God of the Forge": "god_of_the_forge",
+    "god_of_the_forge": "god_of_the_forge",
+    "갈대와 습지의 여인": "lady_of_the_reeds_and_marshes",
+    "Lady of the Reeds and Marshes": "lady_of_the_reeds_and_marshes",
+    "lady_of_the_reeds_and_marshes": "lady_of_the_reeds_and_marshes",
+    "신성의 반짝임": "divine_spark",
+    "Divine Spark": "divine_spark",
+    "divine_spark": "divine_spark",
+    "바다의 신": "god_of_the_sea",
+    "God of the Sea": "god_of_the_sea",
+    "god_of_the_sea": "god_of_the_sea",
+}
+
+DISTRICT_KO_TO_KEY: Dict[str, str] = {
+    "캠퍼스": "CAMPUS",
+    "CAMPUS": "CAMPUS",
+    "주둔지": "ENCAMPMENT",
+    "ENCAMPMENT": "ENCAMPMENT",
+    "성지": "HOLY_SITE",
+    "HOLY_SITE": "HOLY_SITE",
+    "극장가": "THEATER_SQUARE",
+    "THEATER_SQUARE": "THEATER_SQUARE",
+}
+
 
 @dataclass(frozen=True)
 class C03ReplayReport:
-    """Structured recommendation output for a single C03 observation snapshot."""
+    """Structured recommendation output for a single C03/C04 observation snapshot."""
 
     turn: int
     visible_tiles: int
@@ -39,16 +66,81 @@ class C03ReplayReport:
     outpost_actions: Tuple[ActionScore, ...]
     pantheon_results: Tuple[PantheonResult, ...]
     uncertainties: Tuple[str, ...]
+    chosen_pantheon: Optional[Tuple[int, str]] = None
+    pantheon_why: Optional[str] = None
+    tip_diagnostics: Tuple[str, ...] = ()
+
+
+def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
+    """Collect both `c03_events` and `events` lists in chronological order."""
+    merged: List[Mapping[str, Any]] = []
+    for key in ("events", "c03_events"):
+        items = snapshot.get(key)
+        if isinstance(items, Sequence) and not isinstance(items, (str, bytes)):
+            merged.extend(items)
+    return merged
+
+
+def _extract_work_updates(
+    snapshot: Mapping[str, Any],
+) -> Tuple[Dict[Tuple[int, int], float], Dict[str, float], List[str]]:
+    """Parse C04 `work` and `tip` events from snapshot.
+
+    Supports both:
+    - C04 raw line payload: {"turn": T, "work": ["캠퍼스", 1, "site"], "coord": [15, 25]}
+    - Structured dict payload: {"work": {"district": "CAMPUS", "science": 1, "coord": [15, 25]}}
+    """
+    coord_science: Dict[Tuple[int, int], float] = {}
+    district_science: Dict[str, float] = {}
+    tip_diagnostics: List[str] = []
+
+    for ev in _iter_c03_events(snapshot):
+        if "tip" in ev and isinstance(ev["tip"], (list, tuple)) and len(ev["tip"]) >= 3:
+            tip = ev["tip"]
+            detail = f" ({tip[3]})" if len(tip) >= 4 and tip[3] else ""
+            tip_diagnostics.append(f"tip({tip[0]},{tip[1]}): {tip[2]}{detail}")
+
+        if "work" not in ev or ev["work"] is None:
+            continue
+        work_val = ev["work"]
+        sci: Optional[float] = None
+        district_key = ""
+        coord: Optional[Tuple[int, int]] = None
+
+        if isinstance(work_val, (list, tuple)) and len(work_val) >= 2:
+            raw_dist = str(work_val[0])
+            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+            sci = float(work_val[1])
+            if "coord" in ev and isinstance(ev["coord"], (list, tuple)) and len(ev["coord"]) == 2:
+                coord = (int(ev["coord"][0]), int(ev["coord"][1]))
+        elif isinstance(work_val, Mapping):
+            raw_dist = str(work_val.get("district", ""))
+            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+            if work_val.get("science") is not None:
+                sci = float(work_val["science"])
+            raw_coord = work_val.get("coord") or ev.get("coord")
+            if isinstance(raw_coord, (list, tuple)) and len(raw_coord) == 2:
+                coord = (int(raw_coord[0]), int(raw_coord[1]))
+
+        if sci is not None:
+            if coord is not None:
+                coord_science[coord] = sci
+            elif district_key:
+                district_science[district_key] = sci
+
+    return coord_science, district_science, tip_diagnostics
 
 
 def adapt_c03_sites_to_facts(
     snapshot: Mapping[str, Any],
-) -> Tuple[List[ObservationFact], List[str]]:
-    """Convert C03 foreign sites & diplomacy fields into G01 ObservationFacts."""
+) -> Tuple[List[ObservationFact], List[str], List[str]]:
+    """Convert C03/C04 foreign sites, diplomacy, and `work` events into G01 ObservationFacts."""
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
     facts: List[ObservationFact] = []
     uncertainties: List[str] = []
+
+    coord_science, district_science, tip_diagnostics = _extract_work_updates(snapshot)
 
     for contact in snapshot.get("contacts", ()):
         civ_id = str(contact["civ_id"])
@@ -65,25 +157,31 @@ def adapt_c03_sites_to_facts(
             )
         else:
             uncertainties.append(
-                f"{civ_id} 영토 관측됨(공식 조우 전 — 외교·유레카 보정 미적용)"
+                f"{civ_id} 영토 관측됨(공식 조우 전 - 외교·유레카 보정 미적용)"
             )
 
     for site in snapshot.get("sites", ()):
         owner = str(site.get("owner", "unknown"))
         if owner == "self":
-            # Own districts are never counted as rival construction sites.
             continue
         district = str(site["district"]).upper()
         status = str(site.get("status", "under_construction"))
-        coord = tuple(site["coord"])
+        coord = (int(site["coord"][0]), int(site["coord"][1]))
         src = str(site.get("source_type", "direct_vision"))
         first_t = int(site.get("first_seen_turn", turn))
         last_t = int(site.get("last_seen_turn", turn))
 
+        work_science = site.get("work_science")
+        if work_science is None:
+            if coord in coord_science:
+                work_science = coord_science[coord]
+            elif district in district_science:
+                work_science = district_science[district]
+
         modifiers: Dict[str, float] = {}
         if district == "CAMPUS":
-            # Rival campus construction raises science-pressure & early military timing.
-            modifiers = {"archer": 4.0, "writing": 3.0}
+            sci_bonus = float(work_science) if work_science is not None else 0.0
+            modifiers = {"archer": 4.0, "writing": 3.0 + sci_bonus}
         elif district == "ENCAMPMENT":
             modifiers = {"archer": -6.0, "settler": 8.0}
 
@@ -97,46 +195,80 @@ def adapt_c03_sites_to_facts(
                 modifiers=modifiers,
             )
         )
-        if site.get("work_science") is None:
+        if work_science is None:
             uncertainties.append(
-                f"{owner} {district} {coord} 공사 확인(툴팁 과학/진행률 미수집 — 다음 관측에서 완공 여부 확인 필요)"
+                f"{owner} {district} {coord} 공사 확인(툴팁 과학/진행률 미수집 - 다음 관측에서 완공 여부 확인 필요)"
             )
 
-    return facts, uncertainties
+    return facts, uncertainties, tip_diagnostics
+
+
+def _parse_c04_point_events(
+    snapshot: Mapping[str, Any],
+) -> Dict[Tuple[str, Tuple[int, int]], Tuple[str, int, str]]:
+    """Extract latest C04 `point` state per (kind, coord): (action, turn, detail)."""
+    turn_default = int(snapshot["turn"])
+    latest: Dict[Tuple[str, Tuple[int, int]], Tuple[str, int, str]] = {}
+
+    for ev in _iter_c03_events(snapshot):
+        if "point" in ev and isinstance(ev["point"], (list, tuple)) and len(ev["point"]) >= 4:
+            pt = ev["point"]
+            action = str(pt[0])  # seen | out | back | gone
+            kind = str(pt[1])    # hut | camp
+            coord = (int(pt[2]), int(pt[3]))
+            detail = str(pt[4]) if len(pt) >= 5 and pt[4] is not None else ""
+            ev_turn = int(ev.get("turn", turn_default))
+            latest[(kind, coord)] = (action, ev_turn, detail)
+        elif ev.get("kind") == "gone/hut" and "coord" in ev:
+            coord = (int(ev["coord"][0]), int(ev["coord"][1]))
+            ev_turn = int(ev.get("turn", turn_default))
+            latest[("hut", coord)] = ("gone", ev_turn, "legacy")
+
+    return latest
 
 
 def adapt_c03_villages(
     snapshot: Mapping[str, Any],
 ) -> Tuple[List[TribalVillageObservation], List[str]]:
-    """Convert C03 visible/stale/gone tribal village records into G02 inputs.
+    """Convert C03/C04 tribal village records & `point` events into G02 inputs.
 
-    Strictly distinguishes confirmed `gone/hut` (visited or vanished while in
-    current vision -> exists=False) from vision loss (`stale_memory` -> decay).
+    - `point` `out`: keeps memory as `stale_memory` (confidence decay, not gone).
+    - `point` `back` / `seen`: `direct_vision` at event turn.
+    - `point` `gone` (`in_sight` or `on_return`): `exists=False` (excluded immediately).
     """
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
+    point_states = _parse_c04_point_events(snapshot)
     observations: List[TribalVillageObservation] = []
     uncertainties: List[str] = []
-
-    gone_coords = {
-        tuple(ev["coord"])
-        for ev in snapshot.get("events", ())
-        if ev.get("kind") == "gone/hut"
-    }
+    seen_coords: set[Tuple[int, int]] = set()
 
     for v in snapshot.get("villages", ()):
-        coord = tuple(v["coord"])
+        coord = (int(v["coord"][0]), int(v["coord"][1]))
+        seen_coords.add(coord)
         vid = f"hut_{coord[0]}_{coord[1]}"
         dist = float(v["distance"])
         src = str(v.get("source_type", "direct_vision"))
         first_t = int(v.get("first_seen_turn", turn))
         last_t = int(v.get("last_seen_turn", turn))
         visited = bool(v.get("visited", False))
-        exists = bool(v.get("exists", True)) and (coord not in gone_coords)
+        exists = bool(v.get("exists", True))
+
+        pt_state = point_states.get(("hut", coord))
+        if pt_state is not None:
+            action, ev_turn, detail = pt_state
+            if action == "gone":
+                exists = False
+                last_t = ev_turn
+            elif action == "out":
+                src = "stale_memory"
+            elif action in ("seen", "back"):
+                src = "direct_vision"
+                last_t = max(last_t, ev_turn)
 
         if not visited and exists and src == "stale_memory":
             uncertainties.append(
-                f"부족 마을 {coord} 시야 이탈(gone/hut 미확정 — 방문/소멸 여부 미상)"
+                f"부족 마을 {coord} 시야 이탈(gone/hut 미확정 - 방문/소멸 여부 미상)"
             )
 
         observations.append(
@@ -153,19 +285,65 @@ def adapt_c03_villages(
             )
         )
 
+    # Also materialize any hut `point` events that aren't in snapshot["villages"] yet.
+    for (kind, coord), (action, ev_turn, _detail) in point_states.items():
+        if kind != "hut" or coord in seen_coords:
+            continue
+        vid = f"hut_{coord[0]}_{coord[1]}"
+        exists = action != "gone"
+        src = "stale_memory" if action == "out" else "direct_vision"
+        if exists and src == "stale_memory":
+            uncertainties.append(
+                f"부족 마을 {coord} 시야 이탈(gone/hut 미확정 - 방문/소멸 여부 미상)"
+            )
+        observations.append(
+            TribalVillageObservation(
+                village_id=vid,
+                t_detour=1.0,
+                c_opp=0.5,
+                risk_contest=0.5,
+                source_type=src,
+                first_seen_turn=ev_turn,
+                last_seen_turn=ev_turn,
+                exists=exists,
+                visited=False,
+            )
+        )
+
     return observations, uncertainties
 
 
 def adapt_c03_outposts(
     snapshot: Mapping[str, Any],
 ) -> Tuple[List[BarbarianOutpostObservation], int]:
-    """Convert C03 seen/camp & gone/camp records into G02 outpost inputs."""
+    """Convert C03/C04 `outposts` and `point` (`camp`) events into G02 outpost inputs."""
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
+    point_states = _parse_c04_point_events(snapshot)
     outposts: List[BarbarianOutpostObservation] = []
+    seen_coords: set[Tuple[int, int]] = set()
 
     for o in snapshot.get("outposts", ()):
-        coord = tuple(o["coord"])
+        coord = (int(o["coord"][0]), int(o["coord"][1]))
+        seen_coords.add(coord)
+        src = str(o.get("source_type", "direct_vision"))
+        last_t = int(o.get("last_seen_turn", turn))
+        exists = bool(o.get("exists", True))
+        cleared = bool(o.get("cleared", False))
+
+        pt_state = point_states.get(("camp", coord))
+        if pt_state is not None:
+            action, ev_turn, _detail = pt_state
+            if action == "gone":
+                exists = False
+                cleared = True
+                last_t = ev_turn
+            elif action == "out":
+                src = "stale_memory"
+            elif action in ("seen", "back"):
+                src = "direct_vision"
+                last_t = max(last_t, ev_turn)
+
         outposts.append(
             BarbarianOutpostObservation(
                 outpost_id=f"camp_{coord[0]}_{coord[1]}",
@@ -174,16 +352,53 @@ def adapt_c03_outposts(
                 scout_alerted=bool(o.get("scout_alerted", False)),
                 combat_units_seen=int(o.get("combat_units_seen", 1)),
                 t_resp=int(o.get("t_resp", 5)),
-                source_type=str(o.get("source_type", "direct_vision")),
+                source_type=src,
                 first_seen_turn=int(o.get("first_seen_turn", turn)),
-                last_seen_turn=int(o.get("last_seen_turn", turn)),
-                exists=bool(o.get("exists", True)),
-                cleared=bool(o.get("cleared", False)),
+                last_seen_turn=last_t,
+                exists=exists,
+                cleared=cleared,
             )
         )
 
     loose_units = int(snapshot.get("barbarian_units_seen_without_outpost", 0))
     return outposts, loose_units
+
+
+def _parse_c04_pantheon_events(
+    snapshot: Mapping[str, Any],
+) -> Tuple[Optional[List[str]], Optional[str], Optional[Tuple[int, str]]]:
+    """Parse C04 `pantheon`, `why`, and `pantheon_chosen` events."""
+    available_from_events: Optional[List[str]] = None
+    why_reason: Optional[str] = None
+    chosen: Optional[Tuple[int, str]] = None
+
+    for ev in _iter_c03_events(snapshot):
+        if "pantheon" in ev:
+            p_val = ev["pantheon"]
+            if p_val is None:
+                available_from_events = []
+                why_reason = str(ev.get("why", "unknown"))
+            elif isinstance(p_val, (list, tuple)):
+                mapped: List[str] = []
+                for entry in p_val:
+                    if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                        name = str(entry[1])
+                        pid = PANTHEON_NAME_TO_ID.get(name)
+                        if pid is not None and pid not in mapped:
+                            mapped.append(pid)
+                    elif isinstance(entry, str):
+                        pid = PANTHEON_NAME_TO_ID.get(entry)
+                        if pid is not None and pid not in mapped:
+                            mapped.append(pid)
+                available_from_events = mapped
+                why_reason = None
+
+        if "pantheon_chosen" in ev and isinstance(ev["pantheon_chosen"], (list, tuple)):
+            pc = ev["pantheon_chosen"]
+            if len(pc) >= 2:
+                chosen = (int(pc[0]), str(pc[1]))
+
+    return available_from_events, why_reason, chosen
 
 
 def evaluate_c03_snapshot(
@@ -195,11 +410,11 @@ def evaluate_c03_snapshot(
     ruleset_profile: str = "vanilla",
     candidates: Sequence[ChoiceCandidate] = (),
 ) -> C03ReplayReport:
-    """Run full G01 + G02 evaluation on a single C03 observation snapshot."""
+    """Run full G01 + G02 evaluation on a single C03/C04 observation snapshot."""
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
 
-    facts, site_uncertainties = adapt_c03_sites_to_facts(snapshot)
+    facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(snapshot)
     villages, village_uncertainties = adapt_c03_villages(snapshot)
     outposts, loose_units = adapt_c03_outposts(snapshot)
     uncertainties = list(site_uncertainties) + list(village_uncertainties)
@@ -230,9 +445,32 @@ def evaluate_c03_snapshot(
         )
     )
 
+    ev_available, ev_why, chosen_pantheon = _parse_c04_pantheon_events(snapshot)
     pantheon_info = snapshot.get("pantheon")
     pantheon_results: Tuple[PantheonResult, ...] = ()
-    if pantheon_info is None:
+
+    if ev_available is not None:
+        if len(ev_available) > 0:
+            ctx = pantheon_info if isinstance(pantheon_info, Mapping) else {}
+            pantheon_results = tuple(
+                evaluate_pantheons(
+                    available_pantheons=ev_available,
+                    horizon=int(ctx.get("horizon", 30)),
+                    goal=goal,
+                    ruleset_profile=ruleset_profile,
+                    marsh_tiles=ctx.get("marsh_tiles", ()),
+                    fishing_boats=ctx.get("fishing_boats", ()),
+                    districts=ctx.get("districts", ()),
+                    planned_ancient_classical_mil_prod=float(
+                        ctx.get("planned_mil_prod", 0.0)
+                    ),
+                )
+            )
+        else:
+            uncertainties.append(
+                f"종교관 후보 목록 해제(pantheon=null, why={ev_why or 'unknown'})"
+            )
+    elif pantheon_info is None:
         uncertainties.append("종교관 선택 화면 비활성 또는 선택 완료 후 해제(pantheon=null)")
     else:
         available = list(pantheon_info.get("available", ()))
@@ -252,6 +490,9 @@ def evaluate_c03_snapshot(
                 )
             )
 
+    if chosen_pantheon is not None:
+        uncertainties.append(f"종교관 선택 확정: {chosen_pantheon[1]}")
+
     return C03ReplayReport(
         turn=turn,
         visible_tiles=int(snapshot.get("visible_tiles", 0)),
@@ -261,4 +502,7 @@ def evaluate_c03_snapshot(
         outpost_actions=outpost_actions,
         pantheon_results=pantheon_results,
         uncertainties=tuple(uncertainties),
+        chosen_pantheon=chosen_pantheon,
+        pantheon_why=ev_why,
+        tip_diagnostics=tuple(tip_diagnostics),
     )

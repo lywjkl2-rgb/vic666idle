@@ -55,6 +55,28 @@ class Collector:
         self.segment = uuid.uuid4().hex
         self.latest = -1
         self.last_evaluation = None
+        self.event_turn = -1
+        self.c03_events = []
+
+    def advance_events(self, turn):
+        if turn > self.event_turn:
+            self.event_turn = turn
+            self.c03_events.clear()
+
+    def snapshot_events(self, sample):
+        if sample["turn"] != self.event_turn:
+            return []
+        events = []
+        for event in self.c03_events:
+            work = event.get("work")
+            if isinstance(work, list) and len(work) == 6:
+                # C04 sends owner,x,y,label,science,status. G05 accepts a mapping.
+                owner, x, y, name, science, status = work
+                matched = status == "site" and [owner, x, y, "district", name, False] in sample["sites"]
+                event = dict(event, work={"owner": owner, "coord": [x, y], "district": name,
+                                          "status": status, "science": science if matched else None})
+            events.append(event)
+        return events
 
     def evaluate_latest(self, **options):
         """Evaluate only the current segment's last saved scout sample."""
@@ -65,12 +87,14 @@ class Collector:
         if row is None:
             return None
         d = json.loads(row[0])
+        self.advance_events(d["turn"])
         met = {pid for pid, kind, _ in d["contacts"] if kind == "major"}
         minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
         owners = {land[0] for land in d.get("lands", ())} - minors
         districts = {"캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT"}
         points = d.get("points", ())
         return c03_adapter.evaluate_c03_snapshot({
+            "c03_events": self.snapshot_events(d),
             "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
             "contacts": [{"civ_id": str(pid), "official_met": pid in met}
                          for pid in sorted(met | owners)],
@@ -105,9 +129,30 @@ class Collector:
                 event = json.loads(line.partition(b"VIC666C03|")[2], object_pairs_hook=unique_object)
                 if not isinstance(event, dict) or not scout.number(event.get("turn")):
                     return "C03 형식 오류"
+                if "work" in event:
+                    work = event["work"]
+                    if (not isinstance(work, list) or len(work) != 6
+                            or not all(map(scout.number, work[:3]))
+                            or (work[4] is not None and type(work[4]) not in (int, float))):
+                        return "C03 형식 오류"
+                if "pantheon_chosen" in event:
+                    chosen = event["pantheon_chosen"]
+                    if not isinstance(chosen, list) or len(chosen) != 2 or not scout.number(chosen[0]):
+                        return "C03 형식 오류"
                 message = "C03 · " + json.dumps(event, ensure_ascii=False)
                 if "point" in event:
                     message += scout.hut_event(self.db, self.segment, event["turn"], event["point"])
+                if event.keys() & {"tip", "point", "work", "pantheon", "pantheon_chosen"}:
+                    self.advance_events(event["turn"])
+                    if event["turn"] == self.event_turn:
+                        self.c03_events.append(event)
+                        # UI-only changes need not produce another VIC666S line.
+                        if self.last_evaluation and self.last_evaluation.turn == self.event_turn:
+                            try:
+                                self.last_evaluation = self.evaluate_latest()
+                            except (ValueError, TypeError, OverflowError):
+                                self.c03_events.pop()
+                                return "C03 형식 오류"
                 return message
             except (ValueError, RecursionError):
                 return "C03 형식 오류"
