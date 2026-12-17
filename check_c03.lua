@@ -25,6 +25,7 @@ local function count(part)
     return n
 end
 local visible,owner,cityOwner,imp,camp=true,1,1,1,2
+local wonder,done=-1,false                                   -- C06.1: wonder on tile 0, completion
 local broken=false
 GameInfo.Improvements={[1]={ImprovementType="IMPROVEMENT_GOODY_HUT"},
                        [2]={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP"}}
@@ -34,9 +35,10 @@ Map.GetPlot=function(x,y)
     if not visible or x>=2 then hiddenReads=hiddenReads+1 error("fog") end
     return {GetOwner=function() return owner end,GetX=val(x),GetY=val(y),GetIndex=val(x),
         GetImprovementType=function() if broken then error("fixture") end return x==0 and imp or camp end,
-        IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1)}
+        IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1),
+        GetWonderType=function() return x==0 and wonder or -1 end,
+        IsWonderComplete=function() return done end}
 end
-local done=false                                             -- C06.1: district completion on the map
 Cities.GetPlotPurchaseCity=val({GetOwner=function() return cityOwner end,GetName=val("스털링"),
     GetDistricts=val({IsComplete=function() return done end})})
 GameInfo.Districts[3].InternalOnly=0
@@ -362,6 +364,73 @@ assert(count('"turn":7,"tip":[1,0,"fog')==0 and count('"turn":7,"tip":[1,0,"pars
 assert(count('"turn":7,"tip":[0,0,"fog_stale')==0 and count('"turn":7,"work"')==2)
 assert(hiddenReads==0 and has(out[#out],'"hint":null'))
 visible,done,tipText=true,false,TEXT
+
+-- C06.1 final review: per-turn dedupe, science 0/null, wonders, pillage, owner change,
+-- and no city or plot reads on fogged tiles.
+turn=8
+local fogCity=0
+local purchase=Cities.GetPlotPurchaseCity
+Cities.GetPlotPurchaseCity=function(p) if not visible then fogCity=fogCity+1 end return purchase(p) end
+local function away() cursorId,tipText=1,"초원" evtick(2) end
+local function hover(text) cursorId,tipText=0,text evtick(6) end
+local function sci(n) return "소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]"..n.."[ICON_Science]과학" end
+Events.LocalPlayerTurnBegin.fn()
+away() hover(TEXT) away() hover(TEXT)                        -- same tile, same text, twice
+assert(count('"turn":8,"work":[1,0,0,"캠퍼스",1,"site"]')==1)
+away() hover(sci(3))                                         -- science changed in the same turn
+assert(count('"turn":8,"work":[1,0,0,"캠퍼스",3,"site"]')==1)
+away() hover(sci(0))
+assert(count('"turn":8,"work":[1,0,0,"캠퍼스",0,"site"]')==1)       -- 0 is a number, not null
+away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)")
+assert(count('"turn":8,"work":[1,0,0,"캠퍼스",null,"site"]')==1)    -- no science line
+away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학")
+assert(count('"turn":8,"tip":[0,0,"plot_mismatch","complete"]')==1)
+done=true
+away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학")
+assert(count('"turn":8,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)
+-- Visible pillage: the name on its own line is not taken as complete.
+away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE](약탈됨)")
+assert(count('"turn":8,"tip":[0,0,"parse_fail","pillaged"]')==1)
+-- Wonder: label from GameInfo.Buildings, completion from IsWonderComplete.
+wonder,done=4,false
+away() hover("소유자: 로마(스털링)[NEWLINE]피라미드 (건설 중)")
+assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"site"]')==1)
+assert(has(out[#out],'[1,0,0,"wonder","피라미드",false]'))
+done=true
+away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
+assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"site_complete"]')==1)
+-- Fog: completed wonder, pillage silent, owner change by the tooltip name.
+visible=false
+hiddenReads=0
+Events.PlotVisibilityChanged.fn()
+away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
+assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"fog_complete"]')==1)
+away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE](약탈됨)")
+assert(count('"turn":8,"tip":[0,0,"fog')==1)                 -- only the wonder's fog_matched
+PlayerConfigurations[2]={GetCivilizationTypeName=val("SCOTLAND")}
+GameInfo.Civilizations.SCOTLAND={Name="스코틀랜드"}
+local diplomacy=Players[0].GetDiplomacy
+Players[0].GetDiplomacy=val({HasMet=function(_,id) return id==1 or id==2 end})
+away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학")
+assert(count('"turn":8,"work":[2,0,0,"캠퍼스",1,"fog_tooltip"]')==1)  -- captured: new owner, new line
+away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학")
+assert(count('"turn":8,"work":[2,0,0')==1)
+-- Two science lines are not guessed.
+away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학[NEWLINE]2[ICON_Science]과학")
+assert(count('"turn":8,"work":[2,0,0,"캠퍼스",null,"fog_tooltip"]')==1)
+-- One line with two yields ending in another yield: no science.
+away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스[NEWLINE]2 과학 1 문화")
+assert(count('"turn":8,"work":[2,0,0,"캠퍼스",null,"fog_complete"]')==1)
+Players[0].GetDiplomacy=diplomacy
+assert(hiddenReads==0 and fogCity==0)
+-- Next turn: the same observation is printed again, once.
+turn=9
+Events.LocalPlayerTurnBegin.fn()
+away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
+away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
+assert(count('"turn":9,"work":[1,0,0,"피라미드",null,"fog_complete"]')==1)
+assert(hiddenReads==0 and fogCity==0)
+visible,done,wonder,tipText=true,false,-1,TEXT
 
 -- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
 assert(count('"fog",""]')==0)

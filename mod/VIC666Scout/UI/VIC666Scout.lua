@@ -10,6 +10,8 @@
 -- C06.1 (C06 live, turn 19): a completed district has no "(건설 중)" text, so the fogged
 --      Stirling campus printed nothing. Completed district and wonder names are matched against
 --      GameInfo and printed as "fog_complete" / "site_complete"; hint stays construction only.
+--      Final review: any "약탈" text rejects the tooltip; every work line (fog or sight) is
+--      printed once per turn per exact array.
 local VERSION = "C06.1"
 local last = nil
 local function quote(name)
@@ -178,7 +180,7 @@ local function site(p, known, me, lands)
 end
 
 local hint, candidate, held = "null", nil, 0
-local lastPantheon, lastChosen, chooserEvent, lastDetail, lastCursor
+local lastPantheon, lastChosen, chooserEvent, lastCursor
 local function lookup(path)
     local ok,control=pcall(function() return ContextPtr:LookUpControl(path) end)
     if ok then return control end
@@ -246,8 +248,10 @@ end
 
 -- Work label and completion from normalized tooltip text; no logging.
 -- "<name> (건설 중)" -> false; a line that is exactly a district or wonder name -> true.
--- A pillaged district ("<name> (약탈됨)") matches neither. Two different names -> nil,nil,"multi".
+-- Pillaged text anywhere -> nil,nil,"pillaged" (the name may sit on its own line).
+-- Two different names -> nil,nil,"multi".
 local function extractWork(text)
+    if text:find("약탈",1,true) then return nil,nil,"pillaged" end
     local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
     if work then return work,false end
     local set,found=names(),nil
@@ -414,8 +418,17 @@ local function readTip(me)
         label=c,science=science,x=x,y=y,complete=complete}
 end
 
--- C06: fog_tooltip work lines already printed this turn, by tile, text and science.
-local fogSent={}
+-- Work lines already printed this turn, keyed by the exact array text
+-- (owner, x, y, label, science, status). Fog and sight lines share it.
+local workSent={}
+local function workLine(owner,x,y,label,science,status)
+    local body=string.format('[%d,%d,%d,%s,%s,"%s"]',owner,x,y,label,
+        science and tostring(science) or "null",status)
+    if workSent[body] then return end
+    workSent[body]=true
+    event('"work":'..body)
+    return true
+end
 
 -- Revalidate even on immediate event scans between UI polls.
 -- A candidate dropped before about one second is logged as dwell_short with the reason.
@@ -444,13 +457,7 @@ local function sampleTip(me,dt)
             t.accepted=true
             if t.fog then
                 tipLog(t.x,t.y,"fog_matched","")
-                local key=t.id..":"..t.value..":"..tostring(t.science)..":"..tostring(t.complete)
-                if not fogSent[key] then
-                    fogSent[key]=true
-                    event(string.format('"work":[%d,%d,%d,%s,%s,"%s"]',
-                        t.owner,t.x,t.y,t.label,t.science and tostring(t.science) or "null",
-                        t.complete and "fog_complete" or "fog_tooltip"))
-                end
+                workLine(t.owner,t.x,t.y,t.label,t.science,t.complete and "fog_complete" or "fog_tooltip")
             else
                 tipLog(t.x,t.y,"matched","")
             end
@@ -586,16 +593,13 @@ local function scan()
                             and (done and "site_complete" or "site") or "conflict"
                     end
                     note(status)
-                    local detail=string.format('VIC666C03|{"turn":%d,"work":[%d,%d,%d,%s,%s,"%s"]}',
-                        turn,candidate.owner,x,y,candidate.label,tostring(candidate.science or "null"),status)
-                    if detail~=lastDetail then print(detail) lastDetail=detail end
+                    workLine(candidate.owner,x,y,candidate.label,candidate.science,status)
                 end
             elseif vis:IsRevealed(x,y) then
                 revealed = revealed + 1
             end
         end
     end
-    if hint=="null" then lastDetail=nil end
     -- C06.1: hint keeps its C03 meaning, a foreign construction under the cursor.
     local hintOut=hint
     if hint~="null" and candidate and candidate.complete then hintOut="null" end
@@ -662,8 +666,8 @@ local function update(dt)
     if pending then refresh() end
 end
 local function beginTurn()
-    reported,tipSeen,candidate,held,hint,elapsed,lastDetail,lastCursor={},{},nil,0,"null",0,nil,nil
-    fogSent={}
+    reported,tipSeen,candidate,held,hint,elapsed,lastCursor={},{},nil,0,"null",0,nil
+    workSent={}
     refresh()
 end
 Events.LoadScreenClose.Add(function()
