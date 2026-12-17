@@ -4,6 +4,10 @@
 
 정복 승리의 초반 후보를 비교합니다. 황제·불멸자·신과 온라인·빠름의 가정을 구분하고, 각 판단 시점까지 플레이어가 확인한 정보만 사용합니다. 실기 메모와 이후 결과는 평가 검증에 따로 사용합니다.
 
+## T07.4-RC1 검증 절차
+
+L1에서 합성 입력과 기대 점수·순위, 적용 시점, 불변 조건, 의도한 변경을 함께 제출합니다. 미래 턴 자료와 미관측을 근거로 가산하지 않습니다. L2 재생으로 판단할 수 없는 부분만 실기 후보로 남깁니다. [단계별 운영 규칙](TESTING.md) · [전달문](PROMPTS.md)
+
 ## G09 · T07.4 적용과 다음 검산
 
 [제출 보고서](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G09.md) · [실제 로그 재생과 합성 검산 비교](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4.md)
