@@ -2,6 +2,8 @@
 
 [프로젝트 첫 화면](../../README.md) · [과제별 진행 상황](../HANDOFF.md) · [검토 중인 PR](https://github.com/lywjkl2-rgb/vic666idle/pulls)
 
+[데이터 구조](../ARCHITECTURE.md) · [Claude 수집 지침](../CLAUDE.md) · [Gemini 평가 지침](../GEMINI.md)
+
 ## 현재 제출물과 통합 상태
 
 | 담당 | 최신 보고서 | 검증 범위 |
