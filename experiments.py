@@ -16,7 +16,7 @@ from collector import LOADED
 from journal import CHECKS, LABELS, Evidence, Journal, LiveCollector
 from journal_extract import inside_git
 
-VERSION = "T07.4-RC1"
+VERSION = "T07.4-RC2"
 OK, FAIL, REVIEW, ABSENT, CHANGED = "✅ 통과", "❌ 실패", "⚠️ 확인 필요", "⬜ 미관측", "🔄 의도된 변경"
 TASKS = {
     "envoy_changed": "C · 사절 수가 바뀌면 일지와 도시국가 화면 비교",
@@ -105,6 +105,8 @@ class Session(LiveCollector):
             self.counts["duplicates"] += 1
         if status in ("정찰 거부", "거부", "C03 형식 오류", "정찰 역순 보류", "역순 기록 보류"):
             self.counts["errors"] += 1
+        if line.startswith(b"VIC666 Journal error snapshot "):
+            self.counts["snapshot_errors"] += 1
         if line.startswith((b"VIC666 Journal error", b"VIC666 Journal missing event",
                             b"VIC666 Scout scan failed", b"VIC666 Scout tile error")):
             self.counts["diagnostics"] += 1
@@ -185,6 +187,10 @@ def measure(db, groups):
             cities = sum(e["kind"] == "city_founded" for e in events)
             for i, e in enumerate(events):
                 k = e["kind"]
+                if k == "government_changed" and e.get("src") in ("event", "turn_start", "turn_end"):
+                    counts["government_" + e["src"]] += 1
+                if k == "governor_assigned" and e.get("established") is True:
+                    counts["established"] += 1
                 counts[k] += 1
                 counts["journal"] += 1
                 if k in CHECKS:
@@ -274,12 +280,26 @@ def report(folder, r):
     status = states(r)
     for k in (*CHECKS, *TASKS, "major", "minor", "hut"):
         lines.append(f"| {names[k]} | {c[k]} | {status.get(k, REVIEW if c[k] else ABSENT)} |")
+    if c["government_changed"]:
+        lines += ["", f"정부 변경 출처 · 이벤트 {c['government_event']} · 턴 시작 {c['government_turn_start']} · "
+                      f"턴 종료 {c['government_turn_end']} · 출처 없음 " +
+                  str(c["government_changed"] - sum(c["government_" + src] for src in ("event","turn_start","turn_end")))]
+    if c["governor_assigned"]:
+        lines += ["", f"총독 배치 기록 중 부임 완료 상태 {c['established']}건"]
+    if meta["build"] in ("C07", "C07.1", "C07.2", "C07.3"):
+        lines += ["", "사절·정부·총독 배치·타일 획득은 C07.4부터 전용 기록을 지원합니다. "
+                       "이전 빌드의 미관측으로 게임 안에서 발생했는지는 알 수 없습니다."]
+    if meta["build"] == "C07.3":
+        lines += ["", "C07.3도 진급 가능 기록을 지원합니다. 경험치 비교는 C07.4에서 추가됐습니다."]
     for key, state in r["checks"].items():
         if state != OK:
             group, turn, kind, _ = key.split("/")
             lines.append(f"\n- {group}구간 {turn}턴 · {names[kind]} · {state}")
     lines += ["", "건수는 일지 이벤트 또는 구간별 관측 수입니다. 화면 대조가 필요한 항목은 자동 승인하지 않습니다.",
               "", "## 승인 기준과 비교", ""]
+    if c["diagnostics"]:
+        lines.insert(lines.index("## 승인 기준과 비교"),
+                     f"⚠️ 확인 필요 · 모드 진단 {c['diagnostics']}건 중 로드 시 상태 읽기 오류 {c['snapshot_errors']}건\n")
     baseline = folder / "baseline.json"
     if baseline.exists():
         old = read(baseline)
@@ -364,7 +384,7 @@ def import_log(root, path, segment=""):
 def offline(root):
     import unittest
     suite = unittest.defaultTestLoader.loadTestsFromNames(
-        ["test_t07", "test_t072", "test_t073", "test_t074", "test_experiments"])
+        ["test_t07", "test_t072", "test_t073", "test_t074", "test_rc2", "test_experiments"])
     print("L1 · 배포판 Python 합성 시험 (Lua 모의 시험은 개발 환경에서 별도 실행)")
     from contextlib import redirect_stdout
     import io
@@ -378,7 +398,7 @@ def offline(root):
         try:
             r = analyze(p)
             report(p, r)
-            state = FAIL if failed(r) else REVIEW if not r["same"] or not r["same_journal"] or REVIEW in r["checks"].values() or not r["checks"] else OK
+            state = FAIL if failed(r) else REVIEW if r["counts"].get("diagnostics") or not r["same"] or not r["same_journal"] or REVIEW in r["checks"].values() or not r["checks"] else OK
             if (p / "baseline.json").exists() and compare(read(p / "baseline.json"), r):
                 print(p.name, "기준과 차이 있음 · 8번에서 확인")
                 if state == OK:

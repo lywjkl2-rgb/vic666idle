@@ -622,7 +622,7 @@ class BarbarianOutpostObservation:
     dist_city: Optional[int]
     dist_civilian: Optional[int]
     scout_alerted: bool
-    combat_units_seen: int
+    combat_units_seen: Optional[int]
     t_resp: int
     source_type: str
     first_seen_turn: int
@@ -643,7 +643,7 @@ def evaluate_barbarian_outposts(
     baseline_recon_score: float = 6.00,
     baseline_settler_score: float = 5.50,
 ) -> List[ActionScore]:
-    """Rank outpost responses using the G02 baseline or G07/G09 threat calibration.
+    """Rank outpost responses using the G02 baseline or G07/G09/G10 threat calibration.
 
     Strictly prohibits inferring an outpost from barbarian unit sightings alone.
     """
@@ -716,7 +716,7 @@ def evaluate_barbarian_outposts(
             v_clear = 8.0 if o.military_tradition_boosted else 14.0
             if o.dist_city is None:
                 w_city = 0.0
-            elif calibration == "G09":
+            elif calibration in ("G09", "G10"):
                 # Experimental fit to G09 examples. Interpolate distance 5, clamp endpoints.
                 w_city = (12.67, 8., 6.5, 5., 3.5, 2.)[max(3, min(8, math.ceil(o.dist_city))) - 3]
             elif o.dist_city <= 5:
@@ -736,11 +736,21 @@ def evaluate_barbarian_outposts(
                 w_civ = 0.0
 
             w_act = (10.0 if o.scout_alerted else 0.0) + (
-                6.0 if o.combat_units_seen >= 2 else 0.0
+                6.0 if (o.combat_units_seen or 0) >= 2 else 0.0
             )
             r = max(.20, (.85 if fog else 1.) - .10 * (current_turn - o.last_seen_turn))
             t_resp = max(1, o.t_resp)
-            if calibration in ("G07", "G09") or fog:
+            # Scout's point format has no unit count. Preserve the G09 distance
+            # calibration on these records without inventing a garrison.
+            if calibration == "G10" and o.dist_city is not None and o.combat_units_seen is not None:
+                d = o.dist_city
+                city = max(0., 12. - 1.5 * d)
+                civilian = 0. if o.dist_civilian is None else max(0., 10. - 2. * o.dist_civilian)
+                activity = (4. if o.scout_alerted else 0.) + 2. * min(4, max(0, o.combat_units_seen))
+                value = city + min(12., civilian + activity)
+                t_resp = min(t_resp, max(2, math.ceil(d)))
+                detail = f"위협 {value:.2f}"
+            elif calibration in ("G07", "G09", "G10") or fog:
                 # G07 compares threat alone. Bound the combined extra pressure at eight.
                 value = w_city + min(8., w_civ + w_act)
                 detail = f"위협 {value:.2f}" if o.dist_city is not None else "도시 거리 미확인"

@@ -173,6 +173,8 @@ def adapt_c03_sites_to_facts(
     friends = set(map(str, snapshot.get("declared_friends", ())))
     for contact in snapshot.get("contacts", ()):
         civ_id = str(contact["civ_id"])
+        if contact.get("owner_kind") == "free_city":
+            continue
         if contact.get("official_met"):
             if contact.get("declared_friendship") is True:
                 friends.add(civ_id)
@@ -381,7 +383,8 @@ def adapt_c03_outposts(snapshot, *, allow_fog_tooltip=True):
         result.append(BarbarianOutpostObservation(
             outpost_id=f"camp_{x}_{y}", dist_city=distance,
             dist_civilian=item.get("dist_civilian"), scout_alerted=item.get("scout_alerted", False),
-            combat_units_seen=item.get("combat_units_seen", 0), t_resp=item.get("t_resp", 4 if snapshot.get("g09") else 5),
+            combat_units_seen=item.get("combat_units_seen"),
+            t_resp=item.get("t_resp", 4 if snapshot.get("g10") or snapshot.get("g09") else 5),
             source_type="stale_memory" if stale else source,
             last_source=item.get("last_source", source), last_seen_turn=last,
             first_seen_turn=item.get("first_seen_turn", last), cleared=cleared, exists=not cleared))
@@ -488,7 +491,7 @@ def evaluate_c03_snapshot(
         evaluate_barbarian_outposts(
             current_turn=turn,
             difficulty=difficulty,
-            outposts=outposts, calibration="G09" if snapshot.get("g09") else "G07",
+            outposts=outposts, calibration="G10" if snapshot.get("g10") else "G09" if snapshot.get("g09") else "G07",
             barbarian_units_seen_without_outpost=loose_units,
         )
     )

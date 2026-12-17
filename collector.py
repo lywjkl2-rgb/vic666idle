@@ -102,7 +102,8 @@ class Collector:
 
     def update_sites(self, sample):
         self.sample_turn = sample["turn"]
-        self.contacts = {str(pid) for pid, _, _ in sample["contacts"]}
+        self.contacts = {str(pid) for pid, _, name in sample["contacts"]
+                         if name not in ("자유 도시", "Free Cities")}
         for x, y, kind, distance in sample.get("points", ()):
             if kind == "camp":
                 c03_adapter.remember_camp(self.camps, self.sample_turn, ["seen", kind, x, y],
@@ -147,9 +148,10 @@ class Collector:
             self.scout_seq = row[1]
             self.update_sites(d)
         options.setdefault("allow_fog_tooltip", self.allow_fog_tooltip)
-        met = {pid for pid, kind, _ in d["contacts"] if kind == "major"}
-        minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
-        owners = {land[0] for land in d.get("lands", ())} - minors
+        free = {pid for pid, _, name in d["contacts"] if name in ("자유 도시", "Free Cities")}
+        met = {pid for pid, kind, _ in d["contacts"] if kind == "major"} - free
+        minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"} - free
+        owners = {land[0] for land in d.get("lands", ())} - minors - free
         points = d.get("points", ())
         cities = self.db.execute(
             "SELECT cities FROM turns WHERE segment=? AND turn<=? ORDER BY turn DESC LIMIT 1",

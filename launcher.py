@@ -33,7 +33,8 @@ JOURNAL_LEGACY = {"C07": ("dfe5d3142382118f816db91e999db8a146b3ac8e3691b3ad78b26
 JOURNAL_LEGACY["C07.1"] = JOURNAL_LEGACY["C07"][:2] + ("127207dff5e7bce149b329dc5e149839c37c627d85bd46b84f7e9cd9820c049d",)
 JOURNAL_LEGACY["C07.2"] = JOURNAL_LEGACY["C07"][:2] + ("91fb0f2f84d3d4bcb0acf6d98c40b4d265f5db5afa96fa7d33969ebee1ad8d1c",)
 JOURNAL_LEGACY["C07.3"] = JOURNAL_LEGACY["C07"][:2] + ("7be663264412e03adc93b38fbd212cca48b9d63f2f9f48a98100ffc88a1f9257",)
-UPGRADES = {"VIC666Scout": (LEGACY, "C06.3"), "VIC666Journal": (JOURNAL_LEGACY, "C07.4")}
+JOURNAL_LEGACY["C07.4"] = JOURNAL_LEGACY["C07"][:2] + ("6a81d182d5bef20678d1fefedd600e5536ce3bf68378fed0d0350273124ff6fb",)
+UPGRADES = {"VIC666Scout": (LEGACY, "C06.3"), "VIC666Journal": (JOURNAL_LEGACY, "C07.5")}
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -149,7 +150,7 @@ def check():
                     fact.fact_key == "barbarian_pressure" and fact.modifiers.get("archer") == 4
                     for fact in monitor.last_evaluation.observations)):
                 raise RuntimeError("T07.4 진급 가능·기마 위협 검산 실패")
-    print("T07.4-RC1 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
+    print("T07.4-RC2 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
 
 
 def dump_turns(database):
@@ -206,7 +207,7 @@ def _watch(path, database, limit, *, skip_existing, sessions):
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
         reader = Reader(experiments.Session(db, database.parent, allow_fog_tooltip=enabled))
         sessions.append(reader.collector)
-        print("T07.4-RC1 · G09 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        print("T07.4-RC2 · C07.5 · G10 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)
@@ -273,7 +274,7 @@ def main():
     print("게임 폴더", game, "\n로그 파일", "발견" if log.is_file() else "대기")
     root = Path.home() / ".vic666"
     print("""
-T07.4-RC1 · 게임 실행 및 수집
+T07.4-RC2 · 게임 실행 및 수집
 1  기본 모드 설치
 2  기존 모드로 새 기록 감시
 3  다른 Lua.log 선택 후 감시 (기존 내용 포함)

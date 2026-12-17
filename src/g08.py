@@ -153,7 +153,7 @@ class PublicContext:
     def snapshot(self, turn, city_count):
         if turn < self.last_turn:
             return {}
-        data = dict(g09=True, known_cities=list(self.cities), **self.flags,
+        data = dict(g10=True, known_cities=list(self.cities), **self.flags,
                     disaster_yields_unknown=turn <= self.disaster_until,
                     declared_friends=list(self.friends), barbarian_battles=self.battles,
                     completed=sorted(self.completed), boosted=sorted(self.boosted))

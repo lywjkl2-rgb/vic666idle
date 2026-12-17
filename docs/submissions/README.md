@@ -8,9 +8,9 @@
 
 | 담당 | 최신 보고서 | 검증 범위 |
 |---|---|---|
-| Claude | [C06.3 정찰](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C06.md) · [C07.4 일지](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C07.md) | 사절·정부·총독 배치·타일 획득과 턴 경계 |
-| Gemini | [G09 평가 보정](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G09.md) | 주둔지 우선순위·정부·정책·종주국·철 발견 |
-| ChatGPT / Codex | [T07.4-RC1 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4-RC1.md) | 자동 보관·두 가지 재생·공통 보고서·기준 비교 |
+| Claude | [C06.3 정찰](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C06.md) · [C07.5 일지](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C07.md) | 로드 오류·정부 변경·총독 부임 완료 |
+| Gemini | [G10 평가 보정](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G10.md) | 주둔지 거리와 대응 시간 일반식 |
+| ChatGPT / Codex | [T07.4-RC2 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4-RC2.md) | C07.5·G10 통합, RC1 대비 회귀 검증 |
 
 [전체 제출 이력](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal/docs/submissions)에서 원 보고서와 통합 담당자의 후속 주석을 구분해 확인하세요. 기존 과제의 설치 절차는 당시 버전 기준입니다.
 

@@ -72,6 +72,9 @@ def describe(event):
         parts.append("부임 완료")
     if event["kind"] == "tile_acquired":
         parts.append("획득 원인 미확인")
+    if event["kind"] == "government_changed" and "src" in event:
+        parts.append({"event": "정부 이벤트", "turn_start": "턴 시작 비교",
+                      "turn_end": "턴 종료 비교"}.get(str(event["src"]), "변경 시점 미상"))
     if event["kind"] == "policy_changed":
         sources = {"event": "정책 이벤트", "government": "정부 변경",
                    "turn_end": "턴 종료 비교", "turn_start": "턴 시작 비교"}
