@@ -30,6 +30,8 @@ EXPECTED = {
          "research_completed", "civic_completed", "policy_changed", "policy_changed",
          "prod_completed", "prod_completed"],
     24: ["notification", "notification", "notification", "random_event", "promotion_ready"],
+    25: ["government_changed", "envoy_changed", "envoy_changed", "governor_assigned", "tile_acquired",
+         "promotion_ready", "notification"],
 }
 SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
               "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
@@ -118,6 +120,20 @@ def main():
           (s24[3]["name"], s24[3]["severity"], s24[3]["x"]) == ("포스강 범람", 2, 3))
     check("C07.3 promotion ready once per unit",
           (s24[4]["unit_id"], s24[4]["unit"], s24[4]["src"]) == (200, "전사", "turn_end"))
+    s25 = steps[25]
+    check("C07.4 transient empty slot not written (step 25 has no policy line)",
+          all(x["kind"] != "policy_changed" for x in s25))
+    check("C07.4 government once", s25[0]["name"] == "과두제")
+    check("C07.4 envoys and suzerain",
+          [(x["other_name"], x["envoys"], x["delta"], x["suzerain"]) for x in s25[1:3]] ==
+          [("모헨조다로", 1, 1, False), ("모헨조다로", 3, 2, True)])
+    check("C07.4 governor assigned once",
+          (s25[3]["gov"], s25[3]["city"], s25[3]["established"]) == ("마그누스", "아레티움", False))
+    check("C07.4 tile with treasury change, other player skipped", s25[4]["gold_change"] == -40)
+    check("C07.4 promotion ready from experience points", s25[5]["unit_id"] == 201)
+    t = s25[6]["text"]
+    check("C07.4 long Korean text cut on a character boundary, text kept",
+          t.endswith("...") and "모헨조다로" in t and len(t.encode()) <= 203)
     bad = []
     for line in lines:
         if "VIC666J|" in line:

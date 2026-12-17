@@ -31,7 +31,8 @@ JOURNAL_LEGACY = {"C07": ("dfe5d3142382118f816db91e999db8a146b3ac8e3691b3ad78b26
                           "90065917ea590f47d16ffd0c515f53dba8f4210153ed7fd61434b22312269fb5")}
 JOURNAL_LEGACY["C07.1"] = JOURNAL_LEGACY["C07"][:2] + ("127207dff5e7bce149b329dc5e149839c37c627d85bd46b84f7e9cd9820c049d",)
 JOURNAL_LEGACY["C07.2"] = JOURNAL_LEGACY["C07"][:2] + ("91fb0f2f84d3d4bcb0acf6d98c40b4d265f5db5afa96fa7d33969ebee1ad8d1c",)
-UPGRADES = {"VIC666Scout": (LEGACY, "C06.3"), "VIC666Journal": (JOURNAL_LEGACY, "C07.3")}
+JOURNAL_LEGACY["C07.3"] = JOURNAL_LEGACY["C07"][:2] + ("7be663264412e03adc93b38fbd212cca48b9d63f2f9f48a98100ffc88a1f9257",)
+UPGRADES = {"VIC666Scout": (LEGACY, "C06.3"), "VIC666Journal": (JOURNAL_LEGACY, "C07.4")}
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -265,7 +266,7 @@ def main():
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
     print("4  C06.3 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
-    print("5  C01 + C06.3 + C07.3 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
+    print("5  C01 + C06.3 + C07.4 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
     print("6  기존 Lua.log 일지 재생성 및 DB 대조")
     print("7  기존 turns.db 전체를 turns_dump.txt로 다시 내보내기")
     print("0  종료")
@@ -281,7 +282,7 @@ def main():
         print("C01", install(game))
         print("C06.3", install(game, "VIC666Scout"))
         if choice == "5":
-            print("C07.3", install(game, "VIC666Journal"))
+            print("C07.4", install(game, "VIC666Journal"))
             print("VIC666 Journal (C07)도 켜세요. 일지는 사용자 폴더의 .vic666에 자동 저장됩니다.")
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":

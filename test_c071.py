@@ -34,13 +34,16 @@ class Upgrade(unittest.TestCase):
             self.assertEqual(launcher.install(game, mod), "기존 모드 일치")
 
     def test_journal_c07_to_current(self):
-        self.check_upgrade("VIC666Journal", "b6e5bf7", "C07", "C07.3")
+        self.check_upgrade("VIC666Journal", "b6e5bf7", "C07", "C07.4")
 
     def test_journal_c071_to_c072(self):
-        self.check_upgrade("VIC666Journal", "8075489", "C07.1", "C07.3")
+        self.check_upgrade("VIC666Journal", "8075489", "C07.1", "C07.4")
 
     def test_journal_c072_to_c073(self):
-        self.check_upgrade("VIC666Journal", "556adfe", "C07.2", "C07.3")
+        self.check_upgrade("VIC666Journal", "556adfe", "C07.2", "C07.4")
+
+    def test_journal_c073_to_c074(self):
+        self.check_upgrade("VIC666Journal", "6be6164", "C07.3", "C07.4")
 
     def test_scout_c061_to_current(self):
         self.check_upgrade("VIC666Scout", "b6e5bf7", "C06.1", "C06.3")

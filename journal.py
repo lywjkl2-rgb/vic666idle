@@ -19,12 +19,15 @@ LABELS = dict(city_founded="도시 건설", district_added="지구 배치", prod
               unit_promoted="유닛 진급", governor_promoted="총독 진급", combat="전투",
               journal_start="일지 시작", improvement_added="시설 건설", tech_boost="기술 유레카",
               civic_boost="사회제도 영감", research_completed="연구 완료", civic_completed="사회제도 완료",
-              notification="알림", random_event="무작위 사건", promotion_ready="진급 가능")
+              notification="알림", random_event="무작위 사건", promotion_ready="진급 가능",
+              government_changed="정부 채택", envoy_changed="사절 변화", governor_assigned="총독 배치",
+              tile_acquired="타일 획득")
 FIELDS = dict(city="도시", name="이름", x="X", y="Y", unit="유닛", reward="보상",
               other_id="상대 번호", other_name="상대", state="관계", belief_id="종교관 ID",
               belief_index="종교관 번호", slot="슬롯", promo="진급", gov="총독",
               attacker="공격", defender="방어", result="결과", reward_type="보상 종류",
-              unit_id="유닛 번호", ntype="알림 종류", text="내용", severity="강도")
+              unit_id="유닛 번호", ntype="알림 종류", text="내용", severity="강도",
+              envoys="사절", delta="변화", gold_change="골드 변화")
 RESULTS = dict(both_survived="양측 생존", defender_killed="방어자 전사",
                attacker_killed="공격자 전사", my_unit_lost="내 유닛 전사", enemy_unit_killed="적 유닛 처치")
 CHECKS = ("city_founded", "hut_reward", "diplo_meet", "pantheon_founded")
@@ -59,6 +62,10 @@ def describe(event):
     if event["kind"] == "promotion_ready":
         parts.append({"turn_start": "턴 시작 확인", "turn_end": "턴 종료 확인"}.get(
             str(event.get("src")), "진급 선택 전"))
+    if event["kind"] == "envoy_changed" and event.get("suzerain") is True:
+        parts.append("종주국")
+    if event["kind"] == "governor_assigned" and event.get("established") is False:
+        parts.append("부임 중")
     if event["kind"] == "policy_changed":
         sources = {"event": "정책 이벤트", "government": "정부 변경",
                    "turn_end": "턴 종료 비교", "turn_start": "턴 시작 비교"}
@@ -111,6 +118,9 @@ class Evidence:
             if not (number(x) and number(y)):
                 return None, "좌표 없음"
             action = self.huts.get((t, x, y))
+            # C07.4: a hut entered between turns is seen gone by the scout on the next turn.
+            if action != "gone" and event.get("my_turn") is False and self.huts.get((t + 1, x, y)) == "gone":
+                return True, "마을 상태 다음 턴 gone"
             if action is None:
                 return None, "같은 턴·좌표의 관측 없음"
             return action == "gone", f"마을 상태 {action}"

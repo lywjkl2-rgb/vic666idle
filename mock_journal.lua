@@ -62,6 +62,7 @@ KO = {
 	LOC_GOODY_HEAL = "[COLOR_FLOAT_MILITARY]유닛의 체력이 회복되었습니다.[ENDCOLOR]",
 	LOC_CITY_KOREAN = "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임",
 	LOC_TECH_BRONZE = "청동 기술", LOC_CIVIC_POLITICAL = "정치 철학",
+	LOC_GOV_OLIGARCHY = "과두제", LOC_GOV_VICTOR = "빅토르", LOC_CIV_MOHENJO = "모헨조다로",
 	LOC_IMP_FARM = "농장", LOC_IMP_MINE = "광산", LOC_RE_FLOOD = "포스강 범람",
 }
 GameInfo = {
@@ -81,6 +82,8 @@ GameInfo = {
 		{TechnologyType = "TECH_BRONZE_WORKING", Name = "LOC_TECH_BRONZE"}}, "TechnologyType"),
 	Civics = tableOf({{CivicType = "CIVIC_CRAFTSMANSHIP", Name = "LOC_CIVIC_CRAFTSMANSHIP"},
 		{CivicType = "CIVIC_POLITICAL_PHILOSOPHY", Name = "LOC_CIVIC_POLITICAL"}}, "CivicType"),
+	Governments = tableOf({{GovernmentType = "GOVERNMENT_CHIEFDOM", Name = "LOC_GOV_CHIEFDOM"},
+		{GovernmentType = "GOVERNMENT_OLIGARCHY", Name = "LOC_GOV_OLIGARCHY"}}, "GovernmentType"),
 	RandomEvents = tableOf({{RandomEventType = "RANDOM_EVENT_FLOOD_MODERATE", Name = "LOC_RE_FLOOD"}}, "RandomEventType"),
 	Improvements = tableOf({{ImprovementType = "IMPROVEMENT_FARM", Name = "LOC_IMP_FARM"},
 		{ImprovementType = "IMPROVEMENT_MINE", Name = "LOC_IMP_MINE"}}, "ImprovementType"),
@@ -119,7 +122,9 @@ local function mkUnit(owner, id, typeIdx, x, y, promos)
 	function u:GetX() return x end
 	function u:GetY() return y end
 	function u:GetExperience() local s = self; return {GetPromotions = function() return s.promos end,
-		CanPromote = function() return s.canPromote == true end} end
+		CanPromote = function() return s.canPromote == true end,
+		GetExperiencePoints = function() return s.xp or 0 end,
+		GetExperienceForNextLevel = function() return 15 end} end
 	return u
 end
 cities = {mkCity(100, "LOC_CITY_ROMA", 10, 10, 1031)}
@@ -137,12 +142,23 @@ local me = {
 	GetCulture = function() return {
 		GetProgressingCivic = function() return civicNow end,
 		GetNumPolicySlots = val(2),
+		GetCurrentGovernment = function() return govNow end,
 		GetSlotPolicy = function(_, i) return slots[i] end,
 		GetSlotType = function(_, i) return i end} end,
-	GetDiplomacy = function() return {HasMet = function(_, id) return id == 1 end,
+	GetGovernors = function() return {GetGovernorList = function()
+		local out = {}
+		for _, g in ipairs(governors) do
+			table.insert(out, {GetType = function() return g.t end, IsEstablished = function() return g.est end,
+				GetAssignedCity = function() return g.city and Players[0]:GetCities():FindID(g.city) or nil end})
+		end
+		return out end} end,
+	GetTreasury = function() return {GetGoldBalance = function() return gold end} end,
+	GetDiplomacy = function() return {HasMet = function(_, id) return id == 1 or (metCS and id == 6) end,
 		IsAtWarWith = function(_, id) return false end} end,
 }
 -- Other players: only the methods the diplomacy screen itself uses are allowed.
+govNow, gold, governors, metCS = -1, 100.5, {}, false
+csEnvoys, csSuzerain = 0, -1
 local function other(id, major)
 	return setmetatable({GetID = val(id), IsMajor = val(major),
 		GetDiplomaticAI = function() return {GetDiplomaticStateIndex = function(_, who)
@@ -150,8 +166,13 @@ local function other(id, major)
 			return diploState end} end},
 		{__index = function(_, k) violate("Players[" .. id .. "]." .. k) return function() return list({}) end end})
 end
-Players = {[0] = me, [1] = other(1, true), [2] = other(2, true), [5] = other(5, false)}
-PlayerConfigurations = setmetatable({[1] = {GetCivilizationShortDescription = val("LOC_CIV_SCOTLAND")}},
+Players = {[0] = me, [1] = other(1, true), [2] = other(2, true), [5] = other(5, false), [6] = other(6, false)}
+-- The city-state screen's own read: envoys toward the local player and the suzerain.
+rawset(Players[6], "GetInfluence", function() return {
+	GetTokensReceived = function(_, who) if who ~= 0 then violate("tokens toward " .. tostring(who)) end return csEnvoys end,
+	GetSuzerain = function() return csSuzerain end} end)
+PlayerConfigurations = setmetatable({[1] = {GetCivilizationShortDescription = val("LOC_CIV_SCOTLAND")},
+	[6] = {GetCivilizationShortDescription = val("LOC_CIV_MOHENJO")}},
 	{__index = function(_, k) violate("PlayerConfigurations[" .. tostring(k) .. "]") end})
 PlayersVisibility = setmetatable({[0] = {IsRevealed = function(_, x, y) return x < 5 end}},
 	{__index = function(_, k) violate("PlayersVisibility[" .. tostring(k) .. "]") end})
@@ -219,6 +240,7 @@ step(13) -- policy: slot 1 filled, then slot 0 emptied
 slots[1] = 1; fire("GovernmentPolicyChanged", 0, 1)
 slots[0] = -1; fire("GovernmentPolicyChanged", 0, 0)
 fire("GovernmentPolicyChanged", 1, 0)
+fire("LocalPlayerTurnEnd")   -- C07.4: written at the turn check, not on the event
 step(14) -- unit promotion: only the new promotion
 units[1].promos = {0, 1}; fire("UnitPromoted", 0, 200); fire("UnitPromoted", 1, 900)
 step(15) -- governor
@@ -305,5 +327,19 @@ units[1].canPromote = true
 fire("LocalPlayerTurnEnd"); fire("PlayerTurnActivated", 0, true)
 units[1].promos = {0, 1, 1}; fire("UnitPromoted", 0, 200)
 units[1].canPromote = false; fire("PlayerTurnActivated", 0, true)
+step(25) -- C07.4: transient empty slot ignored, government, envoys/suzerain, governor, tile, xp promotion, long text
+slots[0] = -1; fire("GovernmentPolicyChanged", 0, 0); slots[0] = 1; fire("GovernmentPolicyChanged", 0, 0)
+govNow = 1; fire("GovernmentChanged", 0, 1); fire("GovernmentChanged", 0, 1)
+metCS = true; csEnvoys = 1; fire("InfluenceGiven", 0, 6)
+csEnvoys = 3; csSuzerain = 0; fire("LocalPlayerTurnEnd")
+fire("PlayerTurnActivated", 0, true)
+table.insert(governors, {t = 0, est = false, city = 101}); fire("GovernorAssigned", 0, 0)
+fire("GovernorAssigned", 0, 0)
+gold = 60.2; fire("CityTileOwnershipChanged", 0, 100)
+fire("CityTileOwnershipChanged", 1, 300)
+table.insert(units, mkUnit(0, 201, 1, 12, 12, {})); units[2].xp = 15
+fire("PlayerTurnActivated", 0, true)
+notes[6] = {t = "NOTIFICATION_PRIDE_MOMENT_RECORDED", s = "백성들이 역사적 순간을 기념합니다! " .. string.rep("모헨조다로의 지배자가 ", 12)}
+fire("NotificationAdded", 0, 6)
 print("MOCK violations " .. #violations)
 for _, v in ipairs(violations) do print("MOCK violation " .. v) end
