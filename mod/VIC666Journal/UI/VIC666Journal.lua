@@ -1,5 +1,5 @@
 -- ===========================================================================
--- VIC666Journal.lua  (vic666idle C07, v1; build C07.3)
+-- VIC666Journal.lua  (vic666idle C07, v1; build C07.4)
 -- Read-only play journal for live-test cross-checks.
 -- C07.1 (C07 live, turns 14~23): the game's Lua counts bytes 0x80-0x9F and 0xAD as %c,
 --   so JsonString escaped bytes inside Korean UTF-8 and 28 of 41 lines were not UTF-8.
@@ -13,6 +13,14 @@
 --   (type and the text the notification panel shows) are now written once each, a random event
 --   on a revealed plot is written when the game reports one, and an own unit that becomes able
 --   to promote is written at the local player's turn start or end.
+-- C07.4 (C07.3 live, turns 13~27): promotion_ready never fired (CanPromote alone is not
+--   trusted: experience points against the next level are also read), a long notification
+--   lost its Korean text when cut (byte-range patterns are not safe in the game's Lua; the
+--   cut is now done with string.byte), and policy slots emptied while the policy screen was
+--   open were written as changes (slots are now compared only at turn start and end, net).
+--   New: government_changed, envoy_changed (envoys and suzerain of met city-states, the
+--   numbers the city-state screen shows), governor_assigned, tile_acquired (own city tiles,
+--   with the treasury change since the previous check).
 --   VIC666J|{"v":1,"turn":17,"my_turn":true,"kind":"city_founded",...}
 --
 -- Independent of VIC666Scout and VIC666Collector: no shared code, no shared
@@ -27,7 +35,7 @@
 local PREFIX  = "VIC666J|";
 local VERSION = 1;
 local MARKER  = "VIC666 Journal loaded (C07 v1)";   -- unchanged: extractors split on it
-local BUILD   = "VIC666 Journal build C07.3";
+local BUILD   = "VIC666 Journal build C07.4";
 
 local m_ready     = false;  -- true after LoadScreenClose and the first snapshot
 local m_me        = -1;
@@ -48,6 +56,11 @@ local m_boosted   = {};     -- "tech:i" / "civic:i" -> true (boost written)
 local m_finished  = {};     -- "tech:i" / "civic:i" -> true (completion written)
 local m_notified  = {};     -- notification id / "turn:type:text" -> true
 local m_ready_units = {};   -- unitID -> true while the unit can promote (promotion_ready written)
+local m_government = -1;    -- current government index
+local m_envoys    = {};     -- city-state playerID -> {n = envoys from me, suz = suzerain is me}
+local m_governors = {};     -- governor type -> assigned cityID (-1 = none)
+local m_gold      = nil;    -- treasury balance at the previous check (integer)
+local ReadEnvoys, CheckEnvoys, ReadGovernors, CheckGovernors, Gold;   -- defined below
 
 -- ---------------------------------------------------------------------------
 -- JSON (one object per line, fixed key order)
@@ -118,14 +131,15 @@ local function ShortText(text)
 	text = string.gsub(text, " +$", "");
 	if text == "" then return nil end
 	if #text > 200 then
-		local out = {};
-		local n = 0;
-		for ch in string.gmatch(text, "[\1-\127\194-\244][\128-\191]*") do
-			if n + #ch > 200 then break end
-			n = n + #ch;
-			table.insert(out, ch);
+		-- C07.3 live: a byte-range pattern dropped every Korean byte in the game's Lua.
+		-- Cut before a UTF-8 continuation byte (0x80-0xBF), using string.byte only.
+		local cut = 200;
+		while cut > 0 do
+			local b = string.byte(text, cut + 1);
+			if b == nil or b < 128 or b > 191 then break end
+			cut = cut - 1;
 		end
-		text = table.concat(out) .. "...";
+		text = string.sub(text, 1, cut) .. "...";
 	end
 	return text;
 end
@@ -245,9 +259,19 @@ local function Snapshot()
 		m_promos[unit:GetID()] = PromotionSet(unit);
 		local exp = unit:GetExperience();
 		local ok, can = pcall(function() return exp and exp:CanPromote() end);
-		if ok and can == true then m_ready_units[unit:GetID()] = true end
+		local ok2, xp, need = pcall(function() return exp:GetExperiencePoints(), exp:GetExperienceForNextLevel() end);
+		if (ok and can == true) or (ok2 and type(xp) == "number" and type(need) == "number" and need > 0 and xp >= need) then
+			m_ready_units[unit:GetID()] = true;
+		end
 	end
 	m_research = me:GetTechs():GetResearchingTech();
+	local okg, gov = pcall(function() return me:GetCulture():GetCurrentGovernment() end);
+	if okg and type(gov) == "number" then m_government = gov end
+	local oke, env = pcall(ReadEnvoys);
+	if oke then m_envoys = env end
+	local okv, govs = pcall(ReadGovernors);
+	if okv then m_governors = govs end
+	m_gold = Gold();
 	m_civic    = me:GetCulture():GetProgressingCivic();
 	m_slots    = ReadSlots();
 end
@@ -459,13 +483,21 @@ local function DiffPolicies(src)
 	m_slots = now;
 end
 
--- C07.3: own units that became able to promote (UnitExperience:CanPromote), at turn checks.
+-- C07.3: own units that became able to promote, at turn checks.
+-- C07.4: UnitExperience:CanPromote(), or experience points at least the next level's.
+local function CanPromote(unit)
+	local exp = unit and unit:GetExperience();
+	if exp == nil then return false end
+	local ok, can = pcall(function() return exp:CanPromote() end);
+	if ok and can == true then return true end
+	local ok2, xp, need = pcall(function() return exp:GetExperiencePoints(), exp:GetExperienceForNextLevel() end);
+	return ok2 and type(xp) == "number" and type(need) == "number" and need > 0 and xp >= need;
+end
+
 local function CheckPromotions(src)
 	for _, unit in Me():GetUnits():Members() do
 		local id = unit:GetID();
-		local exp = unit:GetExperience();
-		local ok, can = pcall(function() return exp and exp:CanPromote() end);
-		if ok and can == true then
+		if CanPromote(unit) then
 			if not m_ready_units[id] then
 				m_ready_units[id] = true;
 				Emit("promotion_ready", {
@@ -478,24 +510,125 @@ local function CheckPromotions(src)
 	end
 end
 
-local function TurnCheck(src)
-	DiffPolicies(src);
-	local ok, err = pcall(CheckPromotions, src);
-	if not ok and not m_errors["promotion_ready"] then
-		m_errors["promotion_ready"] = true;
-		print("VIC666 Journal error promotion_ready: " .. tostring(err));
+local function Checked(name, fn, src)
+	local ok, err = pcall(fn, src);
+	if not ok and not m_errors[name] then
+		m_errors[name] = true;
+		print("VIC666 Journal error " .. name .. ": " .. tostring(err));
 	end
 end
 
-local function OnGovernmentPolicyChanged(playerID)
-	if not IsMe(playerID) then return end
-	DiffPolicies("event");
+local function TurnCheck(src)
+	DiffPolicies(src);
+	Checked("promotion_ready", CheckPromotions, src);
+	Checked("envoy_changed", CheckEnvoys, src);
+	Checked("governor_assigned", CheckGovernors, src);
+	m_gold = Gold();
 end
 
--- Events.GovernmentChanged(playerID, governmentIndex)
+-- C07.4 live (turns 25~26): while the policy screen was open the event showed emptied slots
+-- that were filled again before the turn ended. Only the net change at turn start / end is written.
+local function OnGovernmentPolicyChanged(playerID)
+end
+
+-- Events.GovernmentChanged(playerID, governmentIndex): the government itself; policies follow
+-- at the next turn check.
+local function CurrentGovernment()
+	local culture = Me():GetCulture();
+	return culture.GetCurrentGovernment and culture:GetCurrentGovernment() or -1;
+end
+
 local function OnGovernmentChanged(playerID)
 	if not IsMe(playerID) then return end
-	DiffPolicies("government");
+	local g = CurrentGovernment();
+	if g == nil or g < 0 or g == m_government then return end
+	m_government = g;
+	local name, row = RowName(GameInfo.Governments, g);
+	Emit("government_changed", { {"name", name}, {"type", row and row.GovernmentType} });
+end
+
+-- C07.4: envoys the local player has in each met city-state and whether it is the suzerain
+-- (the city-state screen: pCityState:GetInfluence():GetTokensReceived(me), GetSuzerain()).
+function ReadEnvoys()
+	local out = {};
+	local dip = Me():GetDiplomacy();
+	for id = 0, 63 do
+		local p = Players[id];
+		if id ~= m_me and p ~= nil and p.IsMajor and not p:IsMajor() and dip:HasMet(id) then
+			local ok, n, suz = pcall(function()
+				local inf = p:GetInfluence();
+				return inf:GetTokensReceived(m_me), inf:GetSuzerain();
+			end);
+			if ok and type(n) == "number" then out[id] = {n = n, suz = (suz == m_me)} end
+		end
+	end
+	return out;
+end
+
+function CheckEnvoys(src)
+	local now = ReadEnvoys();
+	for id, e in pairs(now) do
+		local before = m_envoys[id] or {n = 0, suz = false};
+		if e.n ~= before.n or e.suz ~= before.suz then
+			Emit("envoy_changed", {
+				{"other_id", id}, {"other_name", PublicCivName(id)}, {"envoys", e.n},
+				{"delta", e.n - before.n}, {"suzerain", e.suz}, {"src", src},
+			});
+		end
+	end
+	m_envoys = now;
+end
+
+-- C07.4: governors and the own city each is assigned to (GetGovernorList, GetAssignedCity).
+function ReadGovernors()
+	local out = {};
+	local list = Me():GetGovernors():GetGovernorList();
+	for _, g in ipairs(list or {}) do
+		local city = g:GetAssignedCity();
+		local est = nil;
+		if g.IsEstablished then est = (g:IsEstablished() == true) end
+		out[g:GetType()] = {id = city and city:GetID() or -1, name = city and CityName(city), est = est};
+	end
+	return out;
+end
+
+function CheckGovernors(src)
+	local ok, now = pcall(ReadGovernors);
+	if not ok then return end
+	for t, g in pairs(now) do
+		local before = m_governors[t];
+		if g.id >= 0 and (before == nil or before.id ~= g.id) then
+			Emit("governor_assigned", {
+				{"gov", (RowName(GameInfo.Governors, t))}, {"city", g.name}, {"established", g.est}, {"src", src},
+			});
+		end
+	end
+	for t, g in pairs(now) do m_governors[t] = g end
+end
+
+function Gold()
+	local ok, v = pcall(function() return Me():GetTreasury():GetGoldBalance() end);
+	if ok and type(v) == "number" then return math.floor(v) end
+	return nil;
+end
+
+-- Events.CityTileOwnershipChanged(playerID, cityID). gold_change = treasury change since the
+-- previous check (a tile bought with gold shows a drop; border growth usually none).
+local function OnCityTileOwnershipChanged(playerID, cityID)
+	if not IsMe(playerID) then return end
+	local g = Gold();
+	local change = (g ~= nil and m_gold ~= nil) and (g - m_gold) or nil;
+	m_gold = g;
+	Emit("tile_acquired", { {"city", CityName(MyCity(cityID))}, {"gold_change", change} });
+end
+
+local function OnGovernorEvent(playerID)
+	if not IsMe(playerID) then return end
+	CheckGovernors("event");
+end
+
+local function OnInfluenceEvent()
+	CheckEnvoys("event");
 end
 
 -- Events.LocalPlayerTurnEnd()
@@ -751,6 +884,11 @@ function Initialize()
 		{"ImprovementAddedToMap",        OnImprovementAddedToMap},
 		{"NotificationAdded",            OnNotificationAdded},
 		{"RandomEventOccurred",          OnRandomEventOccurred},
+		{"InfluenceGiven",               OnInfluenceEvent},
+		{"InfluenceChanged",             OnInfluenceEvent},
+		{"GovernorAssigned",             OnGovernorEvent},
+		{"GovernorChanged",              OnGovernorEvent},
+		{"CityTileOwnershipChanged",     OnCityTileOwnershipChanged},
 		{"UnitPromoted",                 OnUnitPromoted},
 		{"GovernorPromoted",             OnGovernorPromoted},
 		{"Combat",                       OnCombat},
