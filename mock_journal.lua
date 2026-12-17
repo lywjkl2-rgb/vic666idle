@@ -61,6 +61,8 @@ KO = {
 	LOC_GOODY_GOLD = "금 획득", LOC_QUOTE_CITY = 'Q"uo\\te\n도시', LOC_PROJECT_X = "프로젝트",
 	LOC_GOODY_HEAL = "[COLOR_FLOAT_MILITARY]유닛의 체력이 회복되었습니다.[ENDCOLOR]",
 	LOC_CITY_KOREAN = "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임",
+	LOC_TECH_BRONZE = "청동 기술", LOC_CIVIC_POLITICAL = "정치 철학",
+	LOC_IMP_FARM = "농장", LOC_IMP_MINE = "광산",
 }
 GameInfo = {
 	Districts = tableOf({{DistrictType = "DISTRICT_CITY_CENTER", Name = "LOC_DISTRICT_CITY_CENTER"},
@@ -75,8 +77,12 @@ GameInfo = {
 	DiplomaticStates = tableOf({{StateType = "DIPLO_STATE_NEUTRAL", Name = "LOC_STATE_NEUTRAL"},
 		{StateType = "DIPLO_STATE_DENOUNCED", Name = "LOC_STATE_DENOUNCED"}}, "StateType"),
 	Beliefs = tableOf({{BeliefType = "BELIEF_GOD_OF_THE_FORGE", Name = "LOC_BELIEF_GOD_OF_FORGE"}}, "BeliefType"),
-	Technologies = tableOf({{TechnologyType = "TECH_MINING", Name = "LOC_TECH_MINING"}}, "TechnologyType"),
-	Civics = tableOf({{CivicType = "CIVIC_CRAFTSMANSHIP", Name = "LOC_CIVIC_CRAFTSMANSHIP"}}, "CivicType"),
+	Technologies = tableOf({{TechnologyType = "TECH_MINING", Name = "LOC_TECH_MINING"},
+		{TechnologyType = "TECH_BRONZE_WORKING", Name = "LOC_TECH_BRONZE"}}, "TechnologyType"),
+	Civics = tableOf({{CivicType = "CIVIC_CRAFTSMANSHIP", Name = "LOC_CIVIC_CRAFTSMANSHIP"},
+		{CivicType = "CIVIC_POLITICAL_PHILOSOPHY", Name = "LOC_CIVIC_POLITICAL"}}, "CivicType"),
+	Improvements = tableOf({{ImprovementType = "IMPROVEMENT_FARM", Name = "LOC_IMP_FARM"},
+		{ImprovementType = "IMPROVEMENT_MINE", Name = "LOC_IMP_MINE"}}, "ImprovementType"),
 	Policies = tableOf({{PolicyType = "POLICY_AGOGE", Name = "LOC_POLICY_AGOGE"},
 		{PolicyType = "POLICY_DISCIPLINE", Name = "LOC_POLICY_DISCIPLINE"}}, "PolicyType"),
 	GovernmentSlots = tableOf({{GovernmentSlotType = "SLOT_MILITARY"}, {GovernmentSlotType = "SLOT_ECONOMIC"}}, "GovernmentSlotType"),
@@ -253,5 +259,25 @@ step(22) -- C07.1: reward markup removed, sub type kept, sub type without text
 fire("GoodyHutReward", 0, 200, 777, 1062)
 fire("GoodyHutReward", 0, 200, 777, 1063)
 fire("GoodyHutReward", 0, 200, 777, 9999)
+step(23) -- C07.2: builder improvements, boosts, completions, policy diff at turn end, duplicate completion
+fire("ImprovementAddedToMap", 5, 5, 0, 0, -1, false, false)
+fire("ImprovementAddedToMap", 5, 5, 0, 0, -1, false, false)
+fire("ImprovementAddedToMap", 6, 6, 1, 0, -1, false, false)
+fire("ImprovementAddedToMap", 7, 7, 0, 1, -1, false, false)
+fire("ImprovementAddedToMap", 8, 8, 0, 0, -1, true, false)
+fire("TechBoostTriggered", 0, 1, 50, 0); fire("TechBoostTriggered", 0, 1, 50, 0); fire("TechBoostTriggered", 1, 1, 50, 0)
+fire("CivicBoostTriggered", 0, 1, 50, 0)
+fire("ResearchCompleted", 0, 1, false); fire("ResearchCompleted", 0, 1, false)
+fire("ResearchCompleted", 1, 0, false); fire("CivicCompleted", 0, 0, true); fire("CivicCompleted", 0, 0, false)
+slots[0] = 1; slots[1] = 0
+fire("PlayerTurnActivated", 1, true)
+fire("LocalPlayerTurnEnd")
+fire("PlayerTurnActivated", 0, true)
+fire("GovernmentPolicyChanged", 0, 0)
+turn = 24
+fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
+fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
+turn = 25
+fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
 print("MOCK violations " .. #violations)
 for _, v in ipairs(violations) do print("MOCK violation " .. v) end

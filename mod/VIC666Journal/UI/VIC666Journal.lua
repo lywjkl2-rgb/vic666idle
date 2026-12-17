@@ -1,10 +1,13 @@
 -- ===========================================================================
--- VIC666Journal.lua  (vic666idle C07, v1; build C07.1)
+-- VIC666Journal.lua  (vic666idle C07, v1; build C07.2)
 -- Read-only play journal for live-test cross-checks.
 -- C07.1 (C07 live, turns 14~23): the game's Lua counts bytes 0x80-0x9F and 0xAD as %c,
 --   so JsonString escaped bytes inside Korean UTF-8 and 28 of 41 lines were not UTF-8.
 --   Escapes are now ASCII-only. district_added pct, goody hut reward text and the
 --   killed unit's type (UnitKilledInCombat fires after the unit is gone) are fixed.
+-- C07.2 (C07.1 live, turns 13~24): builder improvements, tech/civic boosts and completions
+--   were not written; the turn 18 policy swap left no line (slots are now also compared at
+--   the local player's turn end and turn start); turn 24 wrote one district completion twice.
 --   VIC666J|{"v":1,"turn":17,"my_turn":true,"kind":"city_founded",...}
 --
 -- Independent of VIC666Scout and VIC666Collector: no shared code, no shared
@@ -19,7 +22,7 @@
 local PREFIX  = "VIC666J|";
 local VERSION = 1;
 local MARKER  = "VIC666 Journal loaded (C07 v1)";   -- unchanged: extractors split on it
-local BUILD   = "VIC666 Journal build C07.1";
+local BUILD   = "VIC666 Journal build C07.2";
 
 local m_ready     = false;  -- true after LoadScreenClose and the first snapshot
 local m_me        = -1;
@@ -34,6 +37,10 @@ local m_met       = {};     -- playerID -> true (diplo_meet already written)
 local m_diplo     = {};     -- playerID -> DiplomaticStates index last written
 local m_errors    = {};     -- handler name -> true (error reported once)
 local m_labels    = {};     -- "player:unit" -> unit type text seen in Events.Combat
+local m_done      = {};     -- "turn:city:order:object" -> true (prod_completed written)
+local m_improved  = {};     -- "x,y" -> improvement index last written
+local m_boosted   = {};     -- "tech:i" / "civic:i" -> true (boost written)
+local m_finished  = {};     -- "tech:i" / "civic:i" -> true (completion written)
 
 -- ---------------------------------------------------------------------------
 -- JSON (one object per line, fixed key order)
@@ -270,6 +277,10 @@ end
 local function OnCityProductionCompleted(playerID, cityID, orderType, objectType, canceled)
 	if not IsMe(playerID) or canceled then return end
 	m_prod[cityID] = nil;   -- the next item is written again even if it is the same type
+	-- C07.1 live turn 24: the same district completion fired twice.
+	local key = GetDisplayTurn() .. ":" .. tostring(cityID) .. ":" .. tostring(orderType) .. ":" .. tostring(objectType);
+	if m_done[key] then return end
+	m_done[key] = true;
 	local tbl = ORDER_TABLES[orderType];
 	local name = tbl and RowName(GameInfo[tbl], objectType);
 	local cat = ORDER_CATEGORY[orderType];
@@ -393,8 +404,10 @@ end
 
 -- Events.GovernmentPolicyChanged(playerID, policyIndex)
 -- The slot is not an event argument: diff the local player's own slots.
-local function OnGovernmentPolicyChanged(playerID)
-	if not IsMe(playerID) then return end
+-- C07.1 live: the turn 18 swap (two slots) wrote nothing, so the same diff also runs at
+-- the local player's turn end and turn start, and when the government changes.
+-- src says which check found the change.
+local function DiffPolicies(src)
 	local now = ReadSlots();
 	local culture = Me():GetCulture();
 	for i, pol in pairs(now) do
@@ -407,10 +420,83 @@ local function OnGovernmentPolicyChanged(playerID)
 			Emit("policy_changed", {
 				{"slot", i}, {"slot_type", slotType},
 				{"name", (pol ~= nil and pol >= 0) and (RowName(GameInfo.Policies, pol)) or nil},
+				{"src", src},
 			});
 		end
 	end
 	m_slots = now;
+end
+
+local function OnGovernmentPolicyChanged(playerID)
+	if not IsMe(playerID) then return end
+	DiffPolicies("event");
+end
+
+-- Events.GovernmentChanged(playerID, governmentIndex)
+local function OnGovernmentChanged(playerID)
+	if not IsMe(playerID) then return end
+	DiffPolicies("government");
+end
+
+-- Events.LocalPlayerTurnEnd()
+local function OnLocalPlayerTurnEnd()
+	DiffPolicies("turn_end");
+end
+
+-- Events.PlayerTurnActivated(playerID, isFirstTime)
+local function OnPlayerTurnActivated(playerID)
+	if not IsMe(playerID) then return end
+	DiffPolicies("turn_start");
+end
+
+-- Events.TechBoostTriggered(playerID, techIndex, ...) / CivicBoostTriggered(playerID, civicIndex, ...)
+-- Written once per tech or civic.
+local function Boost(kind, tbl, playerID, index)
+	if not IsMe(playerID) or type(index) ~= "number" or index < 0 then return end
+	local key = kind .. ":" .. index;
+	if m_boosted[key] then return end
+	m_boosted[key] = true;
+	Emit(kind .. "_boost", { {"name", (RowName(tbl, index))} });
+end
+
+local function OnTechBoostTriggered(playerID, eTech)
+	Boost("tech", GameInfo.Technologies, playerID, eTech);
+end
+
+local function OnCivicBoostTriggered(playerID, eCivic)
+	Boost("civic", GameInfo.Civics, playerID, eCivic);
+end
+
+-- Events.ResearchCompleted(playerID, techIndex, isCanceled) / CivicCompleted(playerID, civicIndex, isCanceled)
+local function Completed(kind, tbl, playerID, index, canceled)
+	if not IsMe(playerID) or canceled or type(index) ~= "number" or index < 0 then return end
+	local key = kind .. ":" .. index;
+	if m_finished[key] then return end
+	m_finished[key] = true;
+	Emit(kind == "tech" and "research_completed" or "civic_completed", {
+		{"name", (RowName(tbl, index))}, {"boosted", m_boosted[key] == true},
+	});
+end
+
+local function OnResearchCompleted(playerID, eTech, canceled)
+	Completed("tech", GameInfo.Technologies, playerID, eTech, canceled);
+end
+
+local function OnCivicCompleted(playerID, eCivic, canceled)
+	Completed("civic", GameInfo.Civics, playerID, eCivic, canceled);
+end
+
+-- Events.ImprovementAddedToMap(x, y, improvementIndex, ownerID, resource, isPillaged, isWorked)
+-- Only the local player's own improvements (builder work); the plot is not read.
+local function OnImprovementAddedToMap(x, y, eImprovement, owner, resource, isPillaged)
+	if not IsMe(owner) or isPillaged == true or type(eImprovement) ~= "number" or eImprovement < 0 then return end
+	local key = tostring(x) .. "," .. tostring(y);
+	if m_improved[key] == eImprovement then return end
+	m_improved[key] = eImprovement;
+	local name, row = RowName(GameInfo.Improvements, eImprovement);
+	Emit("improvement_added", {
+		{"name", name}, {"type", row and row.ImprovementType}, {"x", x}, {"y", y},
+	});
 end
 
 -- Events.UnitPromoted(playerID, unitID). Promotion = new entry in the unit's own list.
@@ -540,6 +626,14 @@ function Initialize()
 		{"ResearchChanged",              OnResearchChanged},
 		{"CivicChanged",                 OnCivicChanged},
 		{"GovernmentPolicyChanged",      OnGovernmentPolicyChanged},
+		{"GovernmentChanged",            OnGovernmentChanged},
+		{"LocalPlayerTurnEnd",           OnLocalPlayerTurnEnd},
+		{"PlayerTurnActivated",          OnPlayerTurnActivated},
+		{"TechBoostTriggered",           OnTechBoostTriggered},
+		{"CivicBoostTriggered",          OnCivicBoostTriggered},
+		{"ResearchCompleted",            OnResearchCompleted},
+		{"CivicCompleted",               OnCivicCompleted},
+		{"ImprovementAddedToMap",        OnImprovementAddedToMap},
 		{"UnitPromoted",                 OnUnitPromoted},
 		{"GovernorPromoted",             OnGovernorPromoted},
 		{"Combat",                       OnCombat},

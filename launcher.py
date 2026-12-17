@@ -23,11 +23,13 @@ LEGACY["C05"] = LEGACY["C04"][:2] + ("53f2e21538cd585775cb9d67e126e8e7db7582aeaa
 LEGACY["C05.1"] = LEGACY["C04"][:2] + ("3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91",)
 LEGACY["C06"] = LEGACY["C04"][:2] + ("96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7",)
 LEGACY["C06.1"] = LEGACY["C04"][:2] + ("03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8",)
+LEGACY["C06.2"] = LEGACY["C04"][:2] + ("0d7b156abde5e1398aa2a2cd997e735c803f4eea3afcf27aea83f8f81d09d2fc",)
 # C07.1: the journal mod is updated the same way (C07 v1 wrote non-UTF-8 lines).
 JOURNAL_LEGACY = {"C07": ("dfe5d3142382118f816db91e999db8a146b3ac8e3691b3ad78b2666da6399339",
                           "a7b01077791c27313c89a00e25d21ea2b687286e7614af26d9e06cfeaed03bb6",
                           "90065917ea590f47d16ffd0c515f53dba8f4210153ed7fd61434b22312269fb5")}
-UPGRADES = {"VIC666Scout": (LEGACY, "C06.2"), "VIC666Journal": (JOURNAL_LEGACY, "C07.1")}
+JOURNAL_LEGACY["C07.1"] = JOURNAL_LEGACY["C07"][:2] + ("127207dff5e7bce149b329dc5e149839c37c627d85bd46b84f7e9cd9820c049d",)
+UPGRADES = {"VIC666Scout": (LEGACY, "C06.3"), "VIC666Journal": (JOURNAL_LEGACY, "C07.2")}
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -207,8 +209,8 @@ def main():
     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C06.2 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
-    print("5  C01 + C06.2 + C07.1 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
+    print("4  C06.3 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("5  C01 + C06.3 + C07.2 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
     print("6  기존 Lua.log 일지 재생성 및 DB 대조")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
@@ -218,9 +220,9 @@ def main():
         return
     if choice in ("4", "5"):
         print("C01", install(game))
-        print("C06.2", install(game, "VIC666Scout"))
+        print("C06.3", install(game, "VIC666Scout"))
         if choice == "5":
-            print("C07.1", install(game, "VIC666Journal"))
+            print("C07.2", install(game, "VIC666Journal"))
             print("VIC666 Journal (C07)도 켜세요. 일지는 사용자 폴더의 .vic666에 자동 저장됩니다.")
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
