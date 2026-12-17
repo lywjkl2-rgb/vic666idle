@@ -83,7 +83,7 @@ local function evtick(n)
 end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C05.1"')==1)
+assert(count('"version":"C06"')==1)
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -109,7 +109,10 @@ assert(has(out[#out],'"points":[]') and has(out[#out],'"hint":null'))
 assert(count('"gone"')==0 and hiddenReads==0)
 assert(count('"point":["out","hut",0,0,""]')==1 and count('"point":["out","camp",1,0,""]')==1)
 -- C04-1: fog stage with the cursor coordinates while the tooltip shows construction.
-assert(count('"tip":[0,0,"fog","work"]')==1)
+-- C06: the cursor stayed on tile 0 as it fell into revealed fog; its construction tooltip
+-- is read from the screen text only (hiddenReads stays 0) and kept out of hint and sites.
+assert(count('"tip":[0,0,"fog","work"]')==0)
+assert(count('"tip":[0,0,"fog_matched",""]')==1 and count('"work":[1,0,0,"캠퍼스",1,"fog_tooltip"]')==1)
 visible=true
 broken=true
 scan()
@@ -223,7 +226,7 @@ local byIndex=0
 Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
 cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
 Events.LoadScreenClose.fn()
-assert(count('"turn":5,"version":"C05.1"')==1)
+assert(count('"turn":5,"version":"C06"')==1)
 assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
 assert(hide.set==1 and hide.hidden==false)
 evtick(5)
@@ -259,6 +262,43 @@ Events.PlotVisibilityChanged.fn()
 evtick(1)
 assert(count('"turn":5,"point":["out","camp",1,0,""]')==1 and count('"turn":5,"point":["gone"')==0)
 
+-- C06: revealed fog vs unexplored, stale text, owner by name. Everything below is out of sight.
+turn=6
+local revealed=false
+PlayersVisibility[0].IsRevealed=function() return revealed end
+visible,cursorId,tipText,tip=false,1,"초원",true             -- start on a plain tile
+hiddenReads=0
+Events.LocalPlayerTurnBegin.fn()
+evtick(2)
+cursorId,tipText=0,TEXT
+evtick(6)                                                    -- unexplored: the game has no tooltip
+assert(count('"turn":6,"tip"')==0 and count('"turn":6,"work"')==0)
+revealed=true
+evtick(6)                                                    -- revealed fog, same tile, same text
+assert(count('"turn":6,"tip":[0,0,"fog_matched",""]')==1)
+assert(count('"turn":6,"work":[1,0,0,"캠퍼스",1,"fog_tooltip"]')==1)
+evtick(6)
+assert(count('"turn":6,"work"')==1)                          -- once per turn, tile and text
+-- Cursor moved by scrolling: tile 1 still shows tile 0's text -> stale, never accepted.
+cursorId=1
+evtick(6)
+assert(count('"turn":6,"tip":[1,0,"fog_stale",""]')==1 and count('"turn":6,"work":[1,1,0')==0)
+-- Mouse input rewrites the text for tile 1.
+tipText="소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]2[ICON_Science]과학"
+evtick(6)
+assert(count('"turn":6,"tip":[1,0,"fog_matched",""]')==1)
+assert(count('"turn":6,"work":[1,1,0,"캠퍼스",2,"fog_tooltip"]')==1)
+-- A civilization not met yet: no owner, no work.
+cursorId=0
+tipText="소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학"
+evtick(6)
+assert(count('"turn":6,"tip":[0,0,"fog_owner_unknown",""]')==1)
+assert(count('"turn":6,"work"')==2)
+-- Fog never reaches Map.GetPlot, hint or sites.
+assert(hiddenReads==0)
+assert(has(out[#out],'"hint":null') and has(out[#out],'"sites":[]'))
+visible,revealed,tipText=true,true,TEXT
+
 -- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
 assert(count('"fog",""]')==0)
 
@@ -269,4 +309,4 @@ end
 if os and os.getenv and os.getenv("VIC666_DEBUG") then
     for _,v in ipairs(extra) do output(v) end
 end
-output("C03 OK (C04·C05·C05.1 checks included, "..#extra.." C03 lines)")
+output("C03 OK (C04·C05·C06 checks included, "..#extra.." C03 lines)")
