@@ -29,6 +29,7 @@ EXPECTED = {
     23: ["improvement_added", "improvement_added", "tech_boost", "civic_boost",
          "research_completed", "civic_completed", "policy_changed", "policy_changed",
          "prod_completed", "prod_completed"],
+    24: ["notification", "notification", "notification", "random_event", "promotion_ready"],
 }
 SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
               "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
@@ -106,6 +107,17 @@ def main():
           [(0, "규율", "turn_end"), (1, "아고게", "turn_end")])
     check("C07.2 duplicate completion in one turn written once",
           [x["turn"] for x in s23[8:]] == [24, 25])
+    s24 = steps[24]
+    check("C07.3 notifications once, prompts skipped, markup removed, revealed location only",
+          [(x["ntype"], x["text"], x["x"]) for x in s24[:2]] ==
+          [("NOTIFICATION_RANDOM_EVENT_FLOOD", "포스강 범람", 3),
+           ("NOTIFICATION_UNIT_PROMOTION_AVAILABLE", "진급 가능", None)])
+    check("C07.3 long notification text cut on a character boundary",
+          s24[2]["text"].endswith("...") and len(s24[2]["text"].encode()) <= 203)
+    check("C07.3 random event on revealed plot only",
+          (s24[3]["name"], s24[3]["severity"], s24[3]["x"]) == ("포스강 범람", 2, 3))
+    check("C07.3 promotion ready once per unit",
+          (s24[4]["unit_id"], s24[4]["unit"], s24[4]["src"]) == (200, "전사", "turn_end"))
     bad = []
     for line in lines:
         if "VIC666J|" in line:

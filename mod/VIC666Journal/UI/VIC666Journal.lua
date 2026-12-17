@@ -1,5 +1,5 @@
 -- ===========================================================================
--- VIC666Journal.lua  (vic666idle C07, v1; build C07.2)
+-- VIC666Journal.lua  (vic666idle C07, v1; build C07.3)
 -- Read-only play journal for live-test cross-checks.
 -- C07.1 (C07 live, turns 14~23): the game's Lua counts bytes 0x80-0x9F and 0xAD as %c,
 --   so JsonString escaped bytes inside Korean UTF-8 and 28 of 41 lines were not UTF-8.
@@ -8,6 +8,11 @@
 -- C07.2 (C07.1 live, turns 13~24): builder improvements, tech/civic boosts and completions
 --   were not written; the turn 18 policy swap left no line (slots are now also compared at
 --   the local player's turn end and turn start); turn 24 wrote one district completion twice.
+-- C07.3 (C07.2 live, turns 13~24): the turn 18 river flood, the turn 20 escort formation and
+--   the scout's "promotion available" state left no line. The local player's own notifications
+--   (type and the text the notification panel shows) are now written once each, a random event
+--   on a revealed plot is written when the game reports one, and an own unit that becomes able
+--   to promote is written at the local player's turn start or end.
 --   VIC666J|{"v":1,"turn":17,"my_turn":true,"kind":"city_founded",...}
 --
 -- Independent of VIC666Scout and VIC666Collector: no shared code, no shared
@@ -22,7 +27,7 @@
 local PREFIX  = "VIC666J|";
 local VERSION = 1;
 local MARKER  = "VIC666 Journal loaded (C07 v1)";   -- unchanged: extractors split on it
-local BUILD   = "VIC666 Journal build C07.2";
+local BUILD   = "VIC666 Journal build C07.3";
 
 local m_ready     = false;  -- true after LoadScreenClose and the first snapshot
 local m_me        = -1;
@@ -41,6 +46,8 @@ local m_done      = {};     -- "turn:city:order:object" -> true (prod_completed 
 local m_improved  = {};     -- "x,y" -> improvement index last written
 local m_boosted   = {};     -- "tech:i" / "civic:i" -> true (boost written)
 local m_finished  = {};     -- "tech:i" / "civic:i" -> true (completion written)
+local m_notified  = {};     -- notification id / "turn:type:text" -> true
+local m_ready_units = {};   -- unitID -> true while the unit can promote (promotion_ready written)
 
 -- ---------------------------------------------------------------------------
 -- JSON (one object per line, fixed key order)
@@ -99,6 +106,28 @@ local function Text(tag)
 		return s;
 	end
 	return nil;
+end
+
+-- Markup removed, one line, at most about 200 bytes cut on a UTF-8 character boundary.
+local function ShortText(text)
+	if type(text) ~= "string" then return nil end
+	text = string.gsub(text, "%[NEWLINE%]", " ");
+	text = string.gsub(text, "%[[^%]]*%]", "");
+	text = string.gsub(text, "[\r\n\t]+", " ");
+	text = string.gsub(text, "^ +", "");
+	text = string.gsub(text, " +$", "");
+	if text == "" then return nil end
+	if #text > 200 then
+		local out = {};
+		local n = 0;
+		for ch in string.gmatch(text, "[\1-\127\194-\244][\128-\191]*") do
+			if n + #ch > 200 then break end
+			n = n + #ch;
+			table.insert(out, ch);
+		end
+		text = table.concat(out) .. "...";
+	end
+	return text;
 end
 
 local function RowName(tbl, key)
@@ -214,6 +243,9 @@ local function Snapshot()
 	end
 	for _, unit in me:GetUnits():Members() do
 		m_promos[unit:GetID()] = PromotionSet(unit);
+		local exp = unit:GetExperience();
+		local ok, can = pcall(function() return exp and exp:CanPromote() end);
+		if ok and can == true then m_ready_units[unit:GetID()] = true end
 	end
 	m_research = me:GetTechs():GetResearchingTech();
 	m_civic    = me:GetCulture():GetProgressingCivic();
@@ -427,6 +459,34 @@ local function DiffPolicies(src)
 	m_slots = now;
 end
 
+-- C07.3: own units that became able to promote (UnitExperience:CanPromote), at turn checks.
+local function CheckPromotions(src)
+	for _, unit in Me():GetUnits():Members() do
+		local id = unit:GetID();
+		local exp = unit:GetExperience();
+		local ok, can = pcall(function() return exp and exp:CanPromote() end);
+		if ok and can == true then
+			if not m_ready_units[id] then
+				m_ready_units[id] = true;
+				Emit("promotion_ready", {
+					{"unit_id", id}, {"unit", (RowName(GameInfo.Units, unit:GetType()))}, {"src", src},
+				});
+			end
+		else
+			m_ready_units[id] = nil;
+		end
+	end
+end
+
+local function TurnCheck(src)
+	DiffPolicies(src);
+	local ok, err = pcall(CheckPromotions, src);
+	if not ok and not m_errors["promotion_ready"] then
+		m_errors["promotion_ready"] = true;
+		print("VIC666 Journal error promotion_ready: " .. tostring(err));
+	end
+end
+
 local function OnGovernmentPolicyChanged(playerID)
 	if not IsMe(playerID) then return end
 	DiffPolicies("event");
@@ -440,13 +500,13 @@ end
 
 -- Events.LocalPlayerTurnEnd()
 local function OnLocalPlayerTurnEnd()
-	DiffPolicies("turn_end");
+	TurnCheck("turn_end");
 end
 
 -- Events.PlayerTurnActivated(playerID, isFirstTime)
 local function OnPlayerTurnActivated(playerID)
 	if not IsMe(playerID) then return end
-	DiffPolicies("turn_start");
+	TurnCheck("turn_start");
 end
 
 -- Events.TechBoostTriggered(playerID, techIndex, ...) / CivicBoostTriggered(playerID, civicIndex, ...)
@@ -502,6 +562,7 @@ end
 -- Events.UnitPromoted(playerID, unitID). Promotion = new entry in the unit's own list.
 local function OnUnitPromoted(playerID, unitID)
 	if not IsMe(playerID) then return end
+	m_ready_units[unitID] = nil;   -- may become able to promote again later
 	local unit = Me():GetUnits():FindID(unitID);
 	if unit == nil then return end
 	local now = PromotionSet(unit);
@@ -591,6 +652,60 @@ local function OnUnitKilledInCombat(killedPlayer, killedUnit, killerPlayer, kill
 	});
 end
 
+-- Events.NotificationAdded(playerID, notificationID)
+-- C07.3: the local player's own notifications, as the notification panel shows them
+-- (NotificationManager.Find, GetTypeName, GetSummary / GetMessage, GetLocation).
+-- Per-turn prompts are left out. Location only if the plot is revealed to the local player.
+local NOTIFY_SKIP = {
+	NOTIFICATION_COMMAND_UNITS = true, NOTIFICATION_CHOOSE_CITY_PRODUCTION = true,
+	NOTIFICATION_CHOOSE_TECH = true, NOTIFICATION_CHOOSE_CIVIC = true,
+	NOTIFICATION_FILL_CIVIC_SLOT = true, NOTIFICATION_CHOOSE_PANTHEON = true,
+	NOTIFICATION_CONSIDER_GOVERNMENT_CHANGE = true, NOTIFICATION_GIVE_INFLUENCE_TOKEN = true,
+};
+
+local function Call(obj, method)
+	if obj == nil or obj[method] == nil then return nil end
+	local ok, a, b = pcall(obj[method], obj);
+	if ok then return a, b end
+	return nil;
+end
+
+local function OnNotificationAdded(playerID, notificationID)
+	if not IsMe(playerID) or notificationID == nil or m_notified[notificationID] then return end
+	if NotificationManager == nil or NotificationManager.Find == nil then return end
+	local n = NotificationManager.Find(playerID, notificationID);
+	if n == nil then return end
+	m_notified[notificationID] = true;
+	local typeName = Call(n, "GetTypeName");
+	if type(typeName) ~= "string" or NOTIFY_SKIP[typeName] then return end
+	local text = ShortText(Call(n, "GetSummary")) or ShortText(Call(n, "GetMessage"));
+	local key = GetDisplayTurn() .. ":" .. typeName .. ":" .. tostring(text);
+	if m_notified[key] then return end
+	m_notified[key] = true;
+	local x, y = nil, nil;
+	if Call(n, "IsLocationValid") == true then
+		local lx, ly = Call(n, "GetLocation");
+		local vis = PlayersVisibility[m_me];
+		if type(lx) == "number" and type(ly) == "number" and vis ~= nil and vis:IsRevealed(lx, ly) then
+			x, y = lx, ly;
+		end
+	end
+	Emit("notification", { {"ntype", typeName}, {"text", text}, {"x", x}, {"y", y} });
+end
+
+-- Events.RandomEventOccurred(randomEventType, severity, x, y, mitigationLevel, ...)
+-- (Gathering Storm: floods, storms, eruptions). Written only on a plot revealed to the local player.
+local function OnRandomEventOccurred(eType, severity, x, y)
+	local vis = PlayersVisibility[m_me];
+	if type(x) ~= "number" or type(y) ~= "number" or vis == nil or not vis:IsRevealed(x, y) then return end
+	local name, row = nil, nil;
+	if GameInfo.RandomEvents ~= nil then name, row = RowName(GameInfo.RandomEvents, eType) end
+	Emit("random_event", {
+		{"name", name}, {"event_type", row and row.RandomEventType}, {"severity", severity},
+		{"x", x}, {"y", y},
+	});
+end
+
 -- ---------------------------------------------------------------------------
 -- Load: events fired while the map is rebuilt (existing cities, districts)
 -- are ignored; the local player's own state is snapshotted instead.
@@ -634,6 +749,8 @@ function Initialize()
 		{"ResearchCompleted",            OnResearchCompleted},
 		{"CivicCompleted",               OnCivicCompleted},
 		{"ImprovementAddedToMap",        OnImprovementAddedToMap},
+		{"NotificationAdded",            OnNotificationAdded},
+		{"RandomEventOccurred",          OnRandomEventOccurred},
 		{"UnitPromoted",                 OnUnitPromoted},
 		{"GovernorPromoted",             OnGovernorPromoted},
 		{"Combat",                       OnCombat},
