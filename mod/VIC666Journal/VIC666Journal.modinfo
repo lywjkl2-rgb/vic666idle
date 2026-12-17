@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Mod id="df0b8818-64f5-4285-8a35-43d9e6190378" version="1">
+	<Properties>
+		<Name>VIC666 Journal (C07)</Name>
+		<Teaser>Read-only: logs the local player's own actions to Lua.log.</Teaser>
+		<Description>vic666idle C07. Read-only UI script, independent of VIC666 Scout and VIC666 Collector. It writes one VIC666J| JSON line per local player action (city, district, production, research, civic, policy, promotion, governor, pantheon, goody hut, natural wonder, diplomacy, combat). Single player only. It does not change the game and does not query other players' private data.</Description>
+		<Authors>vic666idle</Authors>
+		<CompatibleVersions>2.0</CompatibleVersions>
+		<AffectsSavedGames>0</AffectsSavedGames>
+	</Properties>
+	<InGameActions>
+		<AddUserInterfaces id="VIC666_Journal_UI">
+			<Properties>
+				<Context>InGame</Context>
+			</Properties>
+			<File>UI/VIC666Journal.xml</File>
+		</AddUserInterfaces>
+		<ImportFiles id="VIC666_Journal_Import">
+			<File>UI/VIC666Journal.xml</File>
+			<File>UI/VIC666Journal.lua</File>
+		</ImportFiles>
+	</InGameActions>
+	<Files>
+		<File>UI/VIC666Journal.xml</File>
+		<File>UI/VIC666Journal.lua</File>
+	</Files>
+</Mod>

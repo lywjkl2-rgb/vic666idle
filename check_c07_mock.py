@@ -1,0 +1,102 @@
+"""C07 mock check: run mock_journal.lua under Lua 5.1 and validate the journal.
+
+Usage: python check_c07_mock.py   (LUA=lua5.1 by default)
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import journal_extract
+
+ROOT = Path(__file__).resolve().parent
+MOD = ROOT / "mod" / "VIC666Journal" / "UI" / "VIC666Journal.lua"
+
+# step -> kinds written in that step, in order
+EXPECTED = {
+    1: [], 2: ["journal_start"], 3: [], 4: ["city_founded"], 5: ["district_added"],
+    6: ["prod_changed", "prod_changed"], 7: ["prod_completed", "prod_changed"],
+    8: ["hut_reward"], 9: ["wonder_found"], 10: ["diplo_meet"],
+    11: ["diplo_state", "diplo_state"],
+    12: ["pantheon_founded", "research_changed", "civic_changed"],
+    13: ["policy_changed", "policy_changed"], 14: ["unit_promoted"], 15: ["governor_promoted"],
+    16: ["combat", "combat"], 17: ["city_founded"], 18: ["governor_promoted"], 19: [],
+}
+SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
+              "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
+              "civic_changed", "policy_changed", "unit_promoted", "governor_promoted", "combat"}
+
+
+def run():
+    lua = os.environ.get("LUA", "lua5.1")
+    out = subprocess.run([lua, str(ROOT / "mock_journal.lua"), str(MOD)], cwd=ROOT,
+                         capture_output=True, text=True, encoding="utf-8", check=True)
+    return out.stdout.splitlines()
+
+
+def main():
+    lines = run()
+    steps, step, errors, violations = {}, 0, [], None
+    for line in lines:
+        if line.startswith("MOCK step "):
+            step = int(line.split()[-1])
+            steps[step] = []
+        elif line.startswith("MOCK violations "):
+            violations = int(line.split()[-1])
+        elif line.startswith("VIC666 Journal error "):
+            errors.append((step, line))
+        elif "VIC666J|" in line:
+            data = journal_extract.parse(line.partition("VIC666J|")[2])
+            steps[step].append(data)
+    checks = []
+
+    def check(name, ok):
+        checks.append((name, ok))
+
+    for s, kinds in EXPECTED.items():
+        got = [d["kind"] for d in steps.get(s, [])]
+        check(f"step {s} kinds {kinds}", got == kinds)
+    seen = {d["kind"] for ds in steps.values() for d in ds}
+    check("15 spec kinds all written", SPEC_KINDS <= seen)
+    check("no other-player access (violations 0)", violations == 0)
+    check("one error line, step 18 only", [s for s, _ in errors] == [18])
+    c = steps[4][0]
+    check("city_founded fields", (c["name"], c["x"], c["y"], c["acquired"]) == ("아레티움", 17, 34, False))
+    check("prod wonder category", steps[6][1]["cat"] == "wonder" and steps[6][1]["name"] == "피라미드")
+    h = steps[8][0]
+    check("hut position from own unit", (h["x"], h["y"], h["reward"]) == (12, 11, "금 획득"))
+    check("diplo state change", [d["state"] for d in steps[11]] == ["중립", "규탄함"])
+    check("pantheon belief id", steps[12][0]["belief_id"] == "BELIEF_GOD_OF_THE_FORGE")
+    check("policy slot diff", [(d["slot"], d["name"]) for d in steps[13]] == [(1, "규율"), (0, None)])
+    check("only new promotion", steps[14][0]["promo"] == "거북")
+    cb = steps[16]
+    check("combat result", (cb[0]["side"], cb[0]["result"], cb[1]["result"]) ==
+          ("attacker", "defender_killed", "enemy_unit_killed"))
+    check("JSON escaping round trip", steps[17][0]["name"] == 'Q"uo\\te\n도시')
+
+    # extractor: split by load marker, refuse a path inside Git
+    log = ["noise\n", "[1] VIC666Journal: VIC666 Journal loaded (C07 v1)\n"]
+    log += [f"[2] VIC666Journal: VIC666J|{json.dumps(d, ensure_ascii=False)}\n" for d in steps[4] + steps[5]]
+    log += ["VIC666J|{bad\n", "VIC666 Journal loaded (C07 v1)\n"]
+    log += [f"VIC666J|{json.dumps(steps[8][0], ensure_ascii=False)}\n"]
+    segs, rejected = journal_extract.split(log)
+    check("extract segments", [len(s) for s in segs] == [2, 1] and rejected == 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "Lua.log"
+        p.write_text("".join(log), encoding="utf-8")
+        rc = journal_extract.main(["--log", str(p), "--out", str(Path(tmp) / "out")])
+        files = sorted((Path(tmp) / "out").glob("journal_*_*.txt"))
+        check("extract writes per-load files", rc == 0 and len(files) == 2)
+        check("extract refuses git work tree", journal_extract.main(["--log", str(p), "--out", str(ROOT)]) == 2)
+
+    for name, ok in checks:
+        print(("PASS " if ok else "FAIL ") + name)
+    failed = sum(not ok for _, ok in checks)
+    print(f"{len(checks) - failed}/{len(checks)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

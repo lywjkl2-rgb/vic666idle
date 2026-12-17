@@ -6,3 +6,5 @@ __pycache__/
 *.log
 *.Civ6Save
 .env
+# C07 journals are private (kept in ~/.vic666, never committed)
+journal_*.txt
