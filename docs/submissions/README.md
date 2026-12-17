@@ -8,9 +8,9 @@
 
 | 담당 | 최신 보고서 | 검증 범위 |
 |---|---|---|
-| Claude | [C06.3 정찰](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C06.md) · [C07.3 일지](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C07.md) | 안개 툴팁, 내 알림, 재난·진급 가능 상태 |
-| Gemini | [G08 평가 보정](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G08.md) | 친선·육각 거리·기마 위협·개척자와 연구 비용 |
-| ChatGPT / Codex | [T07.3 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.3.md) | 실행기·평가기 연결, 이전 로그 재생, 모드 갱신 시험 |
+| Claude | [C06.3 정찰](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C06.md) · [C07.4 일지](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C07.md) | 사절·정부·총독 배치·타일 획득과 턴 경계 |
+| Gemini | [G09 평가 보정](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G09.md) | 주둔지 우선순위·정부·정책·종주국·철 발견 |
+| ChatGPT / Codex | [T07.4 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4.md) | 실행기·평가기 연결, 이전 로그 재생, 모드 갱신 시험 |
 
 [전체 제출 이력](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal/docs/submissions)에서 원 보고서와 통합 담당자의 후속 주석을 구분해 확인하세요. 기존 과제의 설치 절차는 당시 버전 기준입니다.
 
