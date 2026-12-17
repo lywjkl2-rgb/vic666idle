@@ -4,7 +4,7 @@ pushd "%~dp0" || exit /b 1
 chcp 65001 >nul
 for %%F in (launcher.py journal.py journal_extract.py sample_journal.txt mod\VIC666Journal\VIC666Journal.modinfo collector.py scout.py src\c03_adapter.py src\evaluator.py src\site_tracker.py sample.txt mod\VIC666Collector\VIC666Collector.modinfo mod\VIC666Scout\VIC666Scout.modinfo) do (
   if not exist "%%F" (
-    echo [T07] Missing %%F
+    echo [T07.2] Missing %%F
     echo ZIP 전체를 압축 해제한 후 그 폴더 안의 START.cmd를 실행하세요.
     popd
     pause

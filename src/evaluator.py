@@ -62,6 +62,7 @@ PANTHEON_GOAL_WEIGHTS: Dict[str, Dict[str, float]] = {
 }
 
 PANTHEON_PREP_COSTS: Dict[str, float] = {
+    "fertility_rites": 0.00,
     "god_of_the_forge": 0.00,
     "lady_of_the_reeds_and_marshes": 2.00,
     "divine_spark": 4.00,
@@ -69,6 +70,7 @@ PANTHEON_PREP_COSTS: Dict[str, float] = {
 }
 
 PANTHEON_LABELS_KO: Dict[str, str] = {
+    "fertility_rites": "다산 제의",
     "god_of_the_forge": "대장간의 신",
     "lady_of_the_reeds_and_marshes": "갈대와 습지의 여인",
     "divine_spark": "신성의 반짝임",
@@ -255,6 +257,23 @@ def weighted_modifier(fact: ObservationFact, choice_id: str, current_turn: int) 
     return round(value, 2) if fact.slot_key else value
 
 
+PER_CIV_CANDIDATE_CAP = 12.0
+
+
+def district_adjustments(facts, turn):
+    """Cap the net district bonus per owner and choice after decay and deduplication."""
+    totals = {}
+    for fact in deduplicate_facts([f for f in facts if f.last_seen_turn <= turn]):
+        if not fact.fact_key.startswith("district:"):
+            continue
+        owner = fact.entity_id.split(":", 1)[0]
+        for key in fact.modifiers:
+            pair = owner, key
+            totals[pair] = totals.get(pair, 0.) + weighted_modifier(fact, key, turn)
+    cap = PER_CIV_CANDIDATE_CAP
+    return {pair: max(-cap, min(cap, value)) for pair, value in totals.items()}
+
+
 def evaluate_early_choices(
     *,
     current_turn: int,
@@ -274,6 +293,7 @@ def evaluate_early_choices(
         f for f in observations if f.last_seen_turn <= current_turn
         and (allow_fog_tooltip or f.source_type not in FOG_SOURCES)
     ])
+    district_totals = district_adjustments(deduped, current_turn)
     results: List[EvaluatedChoice] = []
 
     for cand in candidates:
@@ -303,6 +323,8 @@ def evaluate_early_choices(
                 reasons.append(
                     f"공개 근거({fact.fact_key})로 실행 불가 처리(A_feas=0)"
                 )
+            if fact.fact_key.startswith("district:"):
+                continue
             if cand.choice_id in fact.modifiers and fact.status == "active":
                 r, _ = confidences(fact, current_turn)
                 w_k = fact.modifiers[cand.choice_id]
@@ -311,6 +333,11 @@ def evaluate_early_choices(
                 reasons.append(
                     f"{fact.fact_key}({fact.source_type}, r={r:.2f}): 기본 {w_k:+.2f}, 반영 {contrib:+.2f}"
                 )
+
+        for (owner, key), value in district_totals.items():
+            if key == cand.choice_id:
+                delta_v += value
+                reasons.append(f"문명 {owner} 지구 합산 {value:+.2f} (상한 ±12)")
 
         if not feasible:
             score = 0.00
@@ -360,6 +387,8 @@ def evaluate_pantheons(
     *,
     available_pantheons: Sequence[str],
     horizon: int,
+    cities: int = 1,
+    speed: str = "online",
     goal: str = "domination",
     ruleset_profile: str = "vanilla",
     marsh_tiles: Sequence[Mapping[str, Any]] = (),
@@ -397,7 +426,15 @@ def evaluate_pantheons(
         reasons: List[str] = []
         breakdown: Dict[str, float] = {}
 
-        if pid == "god_of_the_forge":
+        if pid == "fertility_rites":
+            if speed not in SPEED_MULTIPLIERS or type(cities) is not int or cities < 0:
+                raise ValueError("invalid fertility inputs")
+            builder = 50 * SPEED_MULTIPLIERS[speed]
+            growth = cities * horizon * 0.35
+            breakdown.update(builder=builder, growth=round(growth, 2))
+            score = round((builder + growth) * weights["production"], 2)
+            reasons.append(f"건설자 {builder:.2f} + 성장 환산 {growth:.2f} ({cities}도시, {horizon}턴 가정)")
+        elif pid == "god_of_the_forge":
             delta_prod = planned_ancient_classical_mil_prod * forge_rate
             breakdown["production"] = round(delta_prod, 2)
             score = round(delta_prod * weights["production"] - prep, 2)
@@ -511,6 +548,7 @@ class ActionScore:
     score: float
     feasible: bool
     reasons: Tuple[str, ...]
+    pending: bool = False
 
 
 def evaluate_tribal_villages(
@@ -581,7 +619,7 @@ class BarbarianOutpostObservation:
     """Public observation of an actually spotted Barbarian Outpost."""
 
     outpost_id: str
-    dist_city: int
+    dist_city: Optional[int]
     dist_civilian: Optional[int]
     scout_alerted: bool
     combat_units_seen: int
@@ -592,6 +630,7 @@ class BarbarianOutpostObservation:
     military_tradition_boosted: bool = False
     exists: bool = True
     cleared: bool = False
+    last_source: str = "direct_vision"
 
 
 def evaluate_barbarian_outposts(
@@ -599,11 +638,12 @@ def evaluate_barbarian_outposts(
     current_turn: int,
     difficulty: str,
     outposts: Sequence[BarbarianOutpostObservation],
+    calibration: str = "G02",
     barbarian_units_seen_without_outpost: int = 0,
     baseline_recon_score: float = 6.00,
     baseline_settler_score: float = 5.50,
 ) -> List[ActionScore]:
-    """Evaluate Barbarian Outpost response priority vs recon and expansion (G02).
+    """Rank outpost responses using the G02 baseline or G07 threat calibration.
 
     Strictly prohibits inferring an outpost from barbarian unit sightings alone.
     """
@@ -612,8 +652,16 @@ def evaluate_barbarian_outposts(
     m_diff = DIFFICULTY_MULTIPLIERS[difficulty]["military"]
 
     deduped: Dict[str, BarbarianOutpostObservation] = {}
+    priority = {"direct_vision": 3, "fog_camp": 2, "stale_memory": 1}
+
+    def order(o):
+        return o.last_seen_turn, priority.get(o.source_type, 0)
+
     for o in outposts:
-        if o.outpost_id not in deduped or o.last_seen_turn >= deduped[o.outpost_id].last_seen_turn:
+        if o.last_seen_turn > current_turn:
+            continue
+        previous = deduped.get(o.outpost_id)
+        if previous is None or order(o) >= order(previous):
             deduped[o.outpost_id] = o
 
     actions: List[ActionScore] = [
@@ -651,7 +699,9 @@ def evaluate_barbarian_outposts(
         )
     else:
         for o in deduped.values():
-            if o.cleared or not o.exists:
+            fog = o.source_type == "fog_camp" or (
+                o.source_type == "stale_memory" and o.last_source == "fog_camp")
+            if o.source_type == "direct_vision" and (o.cleared or not o.exists):
                 actions.append(
                     ActionScore(
                         action_id=o.outpost_id,
@@ -664,7 +714,9 @@ def evaluate_barbarian_outposts(
                 continue
 
             v_clear = 8.0 if o.military_tradition_boosted else 14.0
-            if o.dist_city <= 5:
+            if o.dist_city is None:
+                w_city = 0.0
+            elif o.dist_city <= 5:
                 w_city = 10.0
             elif o.dist_city <= 8:
                 w_city = 5.0
@@ -683,19 +735,32 @@ def evaluate_barbarian_outposts(
             w_act = (10.0 if o.scout_alerted else 0.0) + (
                 6.0 if o.combat_units_seen >= 2 else 0.0
             )
-            r = decay_factor(o.source_type, current_turn, o.last_seen_turn)
+            r = max(.20, (.85 if fog else 1.) - .10 * (current_turn - o.last_seen_turn))
             t_resp = max(1, o.t_resp)
-            total_val = (v_clear + w_city + w_civ + w_act) * r
-            score = round((total_val / t_resp) * m_diff, 2)
+            if calibration == "G07" or fog:
+                # G07 compares threat alone. Bound the combined extra pressure at eight.
+                value = w_city + min(8., w_civ + w_act)
+                detail = f"위협 {value:.2f}" if o.dist_city is not None else "도시 거리 미확인"
+            else:
+                value = v_clear + w_city + w_civ + w_act
+                detail = f"가치 합 {value:.2f}"
+            score = round(value * r * m_diff / t_resp, 2)
+            if fog:
+                score = min(8.50, score)
+            if o.dist_city is None:
+                score = 0.
 
+            source = {"direct_vision": "직접 시야", "fog_camp": "안개 툴팁",
+                      "stale_memory": "이전 관측"}.get(o.source_type, o.source_type)
             actions.append(
                 ActionScore(
                     action_id=o.outpost_id,
                     label=f"야만인 주둔지 대응({o.outpost_id})",
                     score=score,
                     feasible=True,
+                    pending=o.dist_city is None,
                     reasons=(
-                        f"가치 합({v_clear:.0f}+{w_city:.0f}+{w_civ:.0f}+{w_act:.0f})*r({r:.2f})",
+                        f"{source} · {detail} · 신뢰도 {r:.2f}",
                         f"대응 {t_resp}턴, 난이도 보정 M_diff={m_diff:.2f}",
                     ),
                 )

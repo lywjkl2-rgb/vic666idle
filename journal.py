@@ -51,6 +51,12 @@ def describe(event):
     phase = {True: "내 턴", False: "턴 사이", None: "시점 미상"}[event.get("my_turn")]
     title = "도시 획득" if event["kind"] == "city_founded" and event.get("acquired") else LABELS[event["kind"]]
     parts = [phase, title]
+    if event["kind"] == "policy_changed":
+        sources = {"event": "정책 이벤트", "government": "정부 변경",
+                   "turn_end": "턴 종료 비교", "turn_start": "턴 시작 비교"}
+        parts.append(sources.get(str(event.get("src")), "변경 시점 미상"))
+    if event["kind"] in ("research_completed", "civic_completed") and event.get("boosted") is True:
+        parts.append("선행 유레카 확인" if event["kind"] == "research_completed" else "선행 영감 확인")
     for key, label in FIELDS.items():
         if key in event:
             value = event[key]
@@ -196,6 +202,11 @@ class JournalCollector(Collector):
             self.journal.add(c07.repair(line.partition(prefix)[2].rstrip(b"\r\n")))
             self.dirty = True
             return None
+        if b"VIC666 Journal build " in line:
+            return "일지 빌드 " + line.partition(b"VIC666 Journal build ")[2].decode("utf-8", "replace").strip()
+        if b"VIC666 Journal missing event " in line:
+            event = line.partition(b"VIC666 Journal missing event ")[2].decode("utf-8", "replace").strip()
+            return "일지 이벤트 미지원 · " + event
         status = super().feed(line)
         kinds = self.journal.kinds
         if status and (

@@ -132,7 +132,14 @@ def check():
             report = monitor.journal.render(db, monitor.segment)
             if "일치 4건 / 불일치 0건 / 미확인 0건 / 형식 거부 0건" not in report:
                 raise RuntimeError("T07 합성 일지 대조 실패")
-    print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치")
+            monitor.feed(b'VIC666J|{"v":1,"turn":18,"kind":"tech_boost","name":"test"}')
+            monitor.feed(b'VIC666S|{"v":2,"turn":18,"visible":1,"revealed":1,"contacts":[],'
+                         b'"sites":[],"lands":[],"points":[[1,2,"camp",6]],"hint":null}')
+            if ("tech_boost" not in monitor.journal.kinds or
+                    not any(a.action_id == "camp_1_2" and a.score == 1.05
+                            for a in monitor.last_evaluation.outpost_actions)):
+                raise RuntimeError("T07.2 유레카·주둔지 검산 실패")
+    print("T07.2 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지 확인")
 
 
 def dump_turns(database):
@@ -181,7 +188,7 @@ def _watch(path, database, limit, *, skip_existing):
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
         reader = Reader(JournalCollector(db, database.parent, allow_fog_tooltip=enabled))
-        print("G06.1 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        print("T07.2 · G07 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)

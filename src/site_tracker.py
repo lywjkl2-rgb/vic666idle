@@ -6,9 +6,11 @@ from evaluator import ObservationFact, weighted_modifier, confidences
 
 FOG = ("fog_tooltip", "fog_complete")
 DIRECT = ("site", "site_complete")
-NAMES = {"캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT", "피라미드": "PYRAMIDS",
+NAMES = {"Holy Site": "HOLY_SITE", "DISTRICT_HOLY_SITE": "HOLY_SITE", "캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT", "피라미드": "PYRAMIDS",
          "성지": "HOLY_SITE", "극장가": "THEATER_SQUARE"}
 WEIGHTS = {
+    ("HOLY_SITE", "under_construction"): {"archer": 3., "settler": 1.},
+    ("HOLY_SITE", "complete"): {"archer": 1.5, "settler": 1.5},
     ("CAMPUS", "under_construction"): {"archer": 4., "writing": 3.},
     ("CAMPUS", "complete"): {"archer": 2., "settler": 1.5, "writing": 4.5},
     ("CAMPUS", "pillaged"): {"archer": 1., "writing": 1.},

@@ -9,7 +9,7 @@ G01/G02 scoring engine without rewriting evaluation logic.
 from __future__ import annotations
 
 import math
-from site_tracker import SiteObservationTracker, canonical, FOG
+from site_tracker import SiteObservationTracker, canonical, FOG, LABELS
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -20,6 +20,7 @@ from evaluator import (
     EvaluatedChoice,
     ObservationFact,
     deduplicate_facts,
+    district_adjustments,
     PantheonResult,
     TribalVillageObservation,
     evaluate_barbarian_outposts,
@@ -31,6 +32,10 @@ from evaluator import (
 
 # Maps C04 Lua belief names (Korean/English) to evaluator.py pantheon IDs.
 PANTHEON_NAME_TO_ID: Dict[str, str] = {
+    "다산 제의": "fertility_rites",
+    "Fertility Rites": "fertility_rites",
+    "BELIEF_FERTILITY_RITES": "fertility_rites",
+    "fertility_rites": "fertility_rites",
     "대장간의 신": "god_of_the_forge",
     "God of the Forge": "god_of_the_forge",
     "god_of_the_forge": "god_of_the_forge",
@@ -71,7 +76,9 @@ def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
         items = snapshot.get(key)
         if isinstance(items, Sequence) and not isinstance(items, (str, bytes)):
             merged.extend(items)
-    return merged
+    turn = snapshot["turn"]
+    return sorted((ev for ev in merged if ev.get("turn", turn) <= turn),
+                  key=lambda ev: ev.get("turn", turn))
 
 
 def _snapshot_tracker(snapshot, allow_fog):
@@ -153,6 +160,14 @@ def adapt_c03_sites_to_facts(
         if isinstance(tip, (tuple, list)) and len(tip) >= 3:
             detail = f" ({tip[3]})" if len(tip) >= 4 and tip[3] else ""
             tip_diagnostics.append(f"tip({tip[0]},{tip[1]}): {tip[2]}{detail}")
+
+    # Only independently confirmed, distinct barbarian battles qualify.
+    battles = {b["id"] for b in snapshot.get("barbarian_battles", ())
+               if b.get("direct_vision") is True and b.get("id") is not None
+               and turn - 2 <= b["turn"] <= turn}
+    if len(battles) >= 2:
+        facts.append(ObservationFact("self", "barbarian_pressure", "direct_vision", turn, turn,
+                                    modifiers={"discipline": 4., "slinger": 2.5}))
 
     for contact in snapshot.get("contacts", ()):
         civ_id = str(contact["civ_id"])
@@ -292,55 +307,63 @@ def adapt_c03_villages(
     return observations, uncertainties
 
 
-def adapt_c03_outposts(
-    snapshot: Mapping[str, Any],
-) -> Tuple[List[BarbarianOutpostObservation], int]:
-    """Convert C03/C04 `outposts` and `point` (`camp`) events into G02 outpost inputs."""
+def remember_camp(memory, turn, point, distance=None):
+    """Keep the last positive observation, including its source, per coordinate."""
+    action, kind, x, y = point[:4]
+    if kind != "camp":
+        return
+    fog = point[4:5] == ["fog_tooltip"]
+    old = memory.get((x, y), {})
+    last = old.get("last_seen_turn", -1)
+    if turn < last or action == "out":
+        return
+    if fog and (action == "gone" or (turn == last and old.get("source_type") == "direct_vision")):
+        return
+    if action not in ("seen", "back", "gone"):
+        return
+    memory[x, y] = dict(old, coord=(x, y), first_seen_turn=old.get("first_seen_turn", turn),
+                        last_seen_turn=turn, source_type="fog_camp" if fog else "direct_vision",
+                        dist_city=distance if distance is not None else old.get("dist_city"),
+                        cleared=action == "gone", exists=action != "gone")
+
+
+def adapt_c03_outposts(snapshot, *, allow_fog_tooltip=True):
+    """Merge direct samples with known camp observations, never inferred unit positions."""
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
-    point_states = _parse_c04_point_events(snapshot)
-    outposts: List[BarbarianOutpostObservation] = []
-    seen_coords: set[Tuple[int, int]] = set()
+    memory = {}
+    priority = {"direct_vision": 3, "fog_camp": 2, "stale_memory": 1}
+    for item in snapshot.get("outposts", ()):
+        coord = tuple(item["coord"])
+        src = item.get("source_type", "direct_vision")
+        seen = item.get("last_seen_turn", turn)
+        if seen > turn or (not allow_fog_tooltip and src == "fog_camp"):
+            continue
+        prev = memory.get(coord)
+        if prev and (seen, priority.get(src, 0)) < (prev["last_seen_turn"], priority.get(prev["source_type"], 0)):
+            continue
+        memory[coord] = dict(item, last_seen_turn=seen, source_type=src)
+    for ev in _iter_c03_events(snapshot):
+        point = ev.get("point")
+        if isinstance(point, (list, tuple)) and len(point) >= 4 and point[1] == "camp":
+            if not allow_fog_tooltip and list(point[4:5]) == ["fog_tooltip"]:
+                continue
+            remember_camp(memory, ev.get("turn", turn), list(point))
 
-    for o in snapshot.get("outposts", ()):
-        coord = (int(o["coord"][0]), int(o["coord"][1]))
-        seen_coords.add(coord)
-        src = str(o.get("source_type", "direct_vision"))
-        last_t = int(o.get("last_seen_turn", turn))
-        exists = bool(o.get("exists", True))
-        cleared = bool(o.get("cleared", False))
-
-        pt_state = point_states.get(("camp", coord))
-        if pt_state is not None:
-            action, ev_turn, _detail = pt_state
-            if action == "gone":
-                exists = False
-                cleared = True
-                last_t = ev_turn
-            elif action == "out":
-                src = "stale_memory"
-            elif action in ("seen", "back"):
-                src = "direct_vision"
-                last_t = max(last_t, ev_turn)
-
-        outposts.append(
-            BarbarianOutpostObservation(
-                outpost_id=f"camp_{coord[0]}_{coord[1]}",
-                dist_city=int(o["dist_city"]),
-                dist_civilian=o.get("dist_civilian"),
-                scout_alerted=bool(o.get("scout_alerted", False)),
-                combat_units_seen=int(o.get("combat_units_seen", 1)),
-                t_resp=int(o.get("t_resp", 5)),
-                source_type=src,
-                first_seen_turn=int(o.get("first_seen_turn", turn)),
-                last_seen_turn=last_t,
-                exists=exists,
-                cleared=cleared,
-            )
-        )
-
-    loose_units = int(snapshot.get("barbarian_units_seen_without_outpost", 0))
-    return outposts, loose_units
+    result = []
+    for (x, y), item in memory.items():
+        source = item["source_type"]
+        last = item["last_seen_turn"]
+        cleared = item.get("cleared", False) or not item.get("exists", True)
+        stale = last < turn and not cleared
+        result.append(BarbarianOutpostObservation(
+            outpost_id=f"camp_{x}_{y}", dist_city=item.get("dist_city"),
+            dist_civilian=item.get("dist_civilian"), scout_alerted=item.get("scout_alerted", False),
+            combat_units_seen=item.get("combat_units_seen", 0), t_resp=item.get("t_resp", 5),
+            source_type="stale_memory" if stale else source,
+            last_source=item.get("last_source", source), last_seen_turn=last,
+            first_seen_turn=item.get("first_seen_turn", last), cleared=cleared, exists=not cleared))
+    return result, int(snapshot.get("barbarian_units_seen_without_outpost", 0))
 
 
 def _parse_c04_pantheon_events(
@@ -399,7 +422,7 @@ def evaluate_c03_snapshot(
     facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(
         snapshot, allow_fog_tooltip=allow_fog_tooltip, tracker=tracker, site_lines=site_lines)
     villages, village_uncertainties = adapt_c03_villages(snapshot)
-    outposts, loose_units = adapt_c03_outposts(snapshot)
+    outposts, loose_units = adapt_c03_outposts(snapshot, allow_fog_tooltip=allow_fog_tooltip)
     uncertainties = list(site_uncertainties) + list(village_uncertainties)
 
     early = (
@@ -423,7 +446,7 @@ def evaluate_c03_snapshot(
         evaluate_barbarian_outposts(
             current_turn=turn,
             difficulty=difficulty,
-            outposts=outposts,
+            outposts=outposts, calibration="G07",
             barbarian_units_seen_without_outpost=loose_units,
         )
     )
@@ -437,7 +460,7 @@ def evaluate_c03_snapshot(
             ctx = pantheon_info if isinstance(pantheon_info, Mapping) else {}
             pantheon_results = tuple(
                 evaluate_pantheons(
-                    available_pantheons=ev_available,
+                    available_pantheons=ev_available, speed=speed, cities=ctx.get("cities", 1),
                     horizon=int(ctx.get("horizon", 30)),
                     goal=goal,
                     ruleset_profile=ruleset_profile,
@@ -460,7 +483,7 @@ def evaluate_c03_snapshot(
         if available:
             pantheon_results = tuple(
                 evaluate_pantheons(
-                    available_pantheons=available,
+                    available_pantheons=available, speed=speed, cities=pantheon_info.get("cities", 1),
                     horizon=int(pantheon_info.get("horizon", 30)),
                     goal=goal,
                     ruleset_profile=ruleset_profile,
@@ -476,6 +499,18 @@ def evaluate_c03_snapshot(
     if chosen_pantheon is not None:
         uncertainties.append(f"종교관 선택 확정: {chosen_pantheon[1]}")
 
+    for (owner, choice), delta in district_adjustments(facts, turn).items():
+        if sum(f.entity_id.startswith(owner + ":") and f.fact_key.startswith("district:")
+               for f in facts) > 1:
+            label = LABELS.get(choice, choice)
+            site_lines.append(f"문명 {owner} 지구 합산 · {label} {delta:+.2f}")
+    for action in outpost_actions:
+        if action.action_id.startswith("camp_"):
+            score = "점수 보류" if action.pending else f"대응 점수 {action.score:.2f}"
+            site_lines.append(f"{action.label} · {action.reasons[0]} · {score}")
+    for result in pantheon_results:
+        if result.pantheon_id == "fertility_rites":
+            site_lines.append(f"다산 제의 추정 {result.score:.2f} · {speed} · {result.reasons[0]}")
     return C03ReplayReport(
         turn=turn,
         visible_tiles=int(snapshot.get("visible_tiles", 0)),

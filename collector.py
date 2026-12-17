@@ -68,6 +68,7 @@ class Collector:
         # C06.1 filters the local player in Lua. Player zero may be a rival.
         self.tracker = SiteObservationTracker(own_id=None)
         self.pending_work = []
+        self.camps = {}
         self.contacts = set()
         self.current_sites = []
         self.sample_turn = -1
@@ -102,6 +103,10 @@ class Collector:
     def update_sites(self, sample):
         self.sample_turn = sample["turn"]
         self.contacts = {str(pid) for pid, _, _ in sample["contacts"]}
+        for x, y, kind, distance in sample.get("points", ()):
+            if kind == "camp":
+                c03_adapter.remember_camp(self.camps, self.sample_turn, ["seen", kind, x, y],
+                                          distance if distance >= 0 else None)
         self.current_sites = sample["sites"]
         self.tracker.sample(self.sample_turn, self.current_sites)
         if self.sample_turn == self.event_turn:
@@ -146,6 +151,9 @@ class Collector:
         minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
         owners = {land[0] for land in d.get("lands", ())} - minors
         points = d.get("points", ())
+        cities = self.db.execute(
+            "SELECT cities FROM turns WHERE segment=? AND turn<=? ORDER BY turn DESC LIMIT 1",
+            (self.segment, d["turn"])).fetchone()
         return c03_adapter.evaluate_c03_snapshot({
             "c03_events": self.snapshot_events(d),
             "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
@@ -154,8 +162,8 @@ class Collector:
             "met_minors": sorted(minors),
             "villages": [{"coord": (x, y), "distance": dist}
                          for x, y, kind, dist in points if kind == "hut" and dist > 0],
-            "outposts": [{"coord": (x, y), "dist_city": dist}
-                         for x, y, kind, dist in points if kind == "camp" and dist >= 0],
+            "outposts": list(self.camps.values()),
+            "pantheon": {"cities": cities[0]} if cities else None,
         }, tracker=self.tracker, **options)
 
     def feed(self, line):
@@ -216,9 +224,15 @@ class Collector:
                     if tip[2:] == ["parse_fail", "pillaged"]:
                         message += " · 약탈 문구 제외"
                 if "point" in event:
+                    point = event["point"]
+                    if isinstance(point, list) and len(point) in (4, 5) and point[1] == "camp":
+                        if point[0] not in ("seen", "back", "out", "gone") or not all(map(scout.number, point[2:4])):
+                            return "C03 형식 오류"
+                        if event["turn"] >= self.event_turn and (self.allow_fog_tooltip or point[4:] != ["fog_tooltip"]):
+                            c03_adapter.remember_camp(self.camps, event["turn"], point)
                     message += scout.hut_event(self.db, self.segment, event["turn"], event["point"])
                 if event.keys() & {"tip", "point", "work", "pantheon", "pantheon_chosen"}:
-                    kind = next((k for k in ("work", "tip", "pantheon", "pantheon_chosen")
+                    kind = next((k for k in ("work", "tip", "pantheon", "pantheon_chosen", "point")
                                  if k in event), None)
                     if kind and not self.store_event(event, kind):
                         return "동일 턴 공사 관측 중복"
