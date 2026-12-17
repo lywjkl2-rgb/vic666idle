@@ -8,3 +8,6 @@ __pycache__/
 .env
 # C07 journals are private (kept in ~/.vic666, never committed)
 journal_*.txt
+
+# Full local SQL export
+turns_dump.txt

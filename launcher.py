@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from collector import Collector, Reader
 from journal import JournalCollector, replay
+from journal_extract import inside_git
 
 LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
 LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb12a2', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '2ecfcf7363763ca9368d95cb91538e66a080cdc8dedf2cdfbb0b2d9394806eac')
@@ -132,10 +133,49 @@ def check():
     print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치")
 
 
+def dump_turns(database):
+    """Export a consistent UTF-8 SQL snapshot, leaving the last good file on failure."""
+    database = database.resolve()
+    target = database.with_name("turns_dump.txt")
+    if inside_git(database.parent):
+        raise ValueError("개인 DB 덤프는 Git 폴더 밖에서만 저장할 수 있습니다.")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                           dir=database.parent, delete=False)
+        try:
+            with temp:
+                for statement in db.iterdump():
+                    temp.write(statement + "\n")
+            os.replace(temp.name, target)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+    return target
+
+
+def export_turns(database):
+    try:
+        target = dump_turns(database)
+    except (OSError, sqlite3.Error, ValueError):
+        print("덤프 생성 실패 · 기존 파일은 이전 결과일 수 있습니다. 7번으로 재시도하세요.")
+        raise
+    print("전체 구간 SQL 덤프 저장 완료 · 비공개 보관", target, flush=True)
+
+
 def watch(path, database, limit=None, *, skip_existing=False):
+    try:
+        _watch(path, database, limit, skip_existing=skip_existing)
+    except KeyboardInterrupt:
+        # The writer is closed before exporting, even when interrupted mid-transaction.
+        print("기록 종료 · 저장된 전체 구간을 내보냅니다.", flush=True)
+        export_turns(database)
+
+
+def _watch(path, database, limit, *, skip_existing):
     import time
     database.parent.mkdir(parents=True, exist_ok=True)
-    print("감시 중 · Ctrl+C 종료", path, "\nDB", database, flush=True)
+    print("감시 중 · Ctrl+C 종료 및 turns_dump.txt 생성", path, "\nDB", database, flush=True)
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
         reader = Reader(JournalCollector(db, database.parent, allow_fog_tooltip=enabled))
@@ -210,8 +250,12 @@ def main():
     print("4  C06.2 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
     print("5  C01 + C06.2 + C07.1 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
     print("6  기존 Lua.log 일지 재생성 및 DB 대조")
+    print("7  기존 turns.db 전체를 turns_dump.txt로 다시 내보내기")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
+    if choice == "7":
+        export_turns(Path.home() / ".vic666" / "turns.db")
+        return
     if choice == "6":
         custom = input("Lua.log 전체 경로 (Enter 자동 선택) > ").strip().strip('"')
         replay(Path(custom) if custom else log, Path.home() / ".vic666")
