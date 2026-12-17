@@ -1,0 +1,3219 @@
+diff --git a/README.md b/README.md
+index de6addf0dac65eec4af1209b1584beffd65fe8c4..e90b72008d2704712e722027c4fde4811d595b52 100644
+--- a/README.md
++++ b/README.md
+@@ -1,10 +1,14 @@
+ # Civ6 Strategist · vic666idle
+ 
++## T06.1 Windows 통합판
++
++ZIP 전체를 풀고 게임 종료 후 **START.cmd → 4번**으로 설치하거나 업데이트합니다. 다음 실행부터 2번으로 감시합니다. [사용법과 검증 결과](docs/submissions/T06.1.md) · [C06 게임 확인 순서](docs/submissions/C06.md) · [G06.1 설계](docs/submissions/G06.1.md)
++
+ 문명 VI에서 플레이어가 실제로 얻은 정보를 바탕으로 중요한 선택과 그 근거를 한국어로 제안하는 무료 로컬 참모입니다. [T01 실행 안내](docs/submissions/T01.md)에서 게임 없이 로그 수집기를 시험할 수 있습니다. 실제 게임 기록 7건을 확인했습니다. 설치된 모드는 이 폴더의 START.cmd에서 2번으로 감시합니다.
+ 
+-## 04단계 T03.3 정찰 시험판
++## 이전 T03.3 정찰 시험판
+ 
+-[최신 ZIP](https://github.com/lywjkl2-rgb/vic666idle/archive/refs/heads/t03-scout.zip) · [인수인계와 평가 과제](docs/HANDOFF.md)
++[T03.3 ZIP](https://github.com/lywjkl2-rgb/vic666idle/archive/refs/heads/t03-scout.zip) · [인수인계와 평가 과제](docs/HANDOFF.md)
+ 
+ [정찰 시험 순서](docs/submissions/T03.md) · 이 폴더의 START.cmd에서 최초 4번, 이후 2번입니다. 아래 기존 ZIP에는 정찰 모드가 없습니다.
+ 
+diff --git a/START.cmd b/START.cmd
+index b45260af53f4b7f57ae10dc29023ff3f4a324da7..166c6d692cc9bf3d4e78db3973ecf71eae395e5a 100644
+--- a/START.cmd
++++ b/START.cmd
+@@ -2,9 +2,9 @@
+ setlocal EnableExtensions DisableDelayedExpansion
+ pushd "%~dp0" || exit /b 1
+ chcp 65001 >nul
+-for %%F in (launcher.py collector.py scout.py sample.txt mod\VIC666Collector\VIC666Collector.modinfo mod\VIC666Scout\VIC666Scout.modinfo) do (
++for %%F in (launcher.py collector.py scout.py src\c03_adapter.py src\evaluator.py src\site_tracker.py sample.txt mod\VIC666Collector\VIC666Collector.modinfo mod\VIC666Scout\VIC666Scout.modinfo) do (
+   if not exist "%%F" (
+-    echo [T03] Missing %%F
++    echo [T06.1] Missing %%F
+     echo ZIP 전체를 압축 해제한 후 그 폴더 안의 START.cmd를 실행하세요.
+     popd
+     pause
+diff --git a/check_c03.lua b/check_c03.lua
+index 3eaddab5465be38cb5f05b57053f874581cb7b02..0c3733b8db304c09766661a5b22f6079c7e7d32f 100644
+--- a/check_c03.lua
++++ b/check_c03.lua
+@@ -25,6 +25,7 @@ local function count(part)
+     return n
+ end
+ local visible,owner,cityOwner,imp,camp=true,1,1,1,2
++local wonder,done=-1,false                                   -- C06.1: wonder on tile 0, completion
+ local broken=false
+ GameInfo.Improvements={[1]={ImprovementType="IMPROVEMENT_GOODY_HUT"},
+                        [2]={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP"}}
+@@ -34,11 +35,16 @@ Map.GetPlot=function(x,y)
+     if not visible or x>=2 then hiddenReads=hiddenReads+1 error("fog") end
+     return {GetOwner=function() return owner end,GetX=val(x),GetY=val(y),GetIndex=val(x),
+         GetImprovementType=function() if broken then error("fixture") end return x==0 and imp or camp end,
+-        IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1)}
++        IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1),
++        GetWonderType=function() return x==0 and wonder or -1 end,
++        IsWonderComplete=function() return done end}
+ end
+ Cities.GetPlotPurchaseCity=val({GetOwner=function() return cityOwner end,GetName=val("스털링"),
+-    GetDistricts=val({IsComplete=val(false)})})
++    GetDistricts=val({IsComplete=function() return done end})})
+ GameInfo.Districts[3].InternalOnly=0
++GameInfo.Districts[3].DistrictType="DISTRICT_CAMPUS"
++GameInfo.Districts[5]={Name="도심",DistrictType="DISTRICT_CITY_CENTER"}
++GameInfo.Buildings[4].IsWonder=true
+ local cursorId=0
+ UI={GetCursorPlotID=function() return cursorId end}
+ local panel,can,chosen,reads,chooserCtl=false,false,-1,0,true
+@@ -83,7 +89,7 @@ local function evtick(n)
+ end
+ dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
+ Events.LoadScreenClose.fn()
+-assert(count('"version":"C05"')==1)
++assert(count('"version":"C06.1"')==1)
+ 
+ -- C03: hint after about one second on a visible foreign construction tooltip.
+ tick(3)
+@@ -109,7 +115,10 @@ assert(has(out[#out],'"points":[]') and has(out[#out],'"hint":null'))
+ assert(count('"gone"')==0 and hiddenReads==0)
+ assert(count('"point":["out","hut",0,0,""]')==1 and count('"point":["out","camp",1,0,""]')==1)
+ -- C04-1: fog stage with the cursor coordinates while the tooltip shows construction.
+-assert(count('"tip":[0,0,"fog","work"]')==1)
++-- C06: the cursor stayed on tile 0 as it fell into revealed fog; its construction tooltip
++-- is read from the screen text only (hiddenReads stays 0) and kept out of hint and sites.
++assert(count('"tip":[0,0,"fog","work"]')==0)
++assert(count('"tip":[0,0,"fog_matched",""]')==1 and count('"work":[1,0,0,"캠퍼스",1,"fog_tooltip"]')==1)
+ visible=true
+ broken=true
+ scan()
+@@ -163,9 +172,12 @@ tipText=TEXT
+ tick(3)                                                      -- first poll starts the clock: 0.5 s
+ cursorId=1                                                   -- move before one second
+ tick(1)
+-assert(count('"tip":[0,0,"dwell_short","moved@0.50"]')==1)
++-- C05 live: the tooltip still shows the previous tile's campus text over tile 1,
++-- which has no district. It is rejected, never accepted at tile 1.
++assert(count('"tip":[0,0,"dwell_short","lost:plot_mismatch@0.50"]')==1)
++assert(count('"tip":[1,0,"plot_mismatch","none"]')==1)
+ tick(4)
+-assert(count('"tip":[1,0,"matched",""]')==1)                -- the new tile is accepted
++assert(count('"tip":[1,0,"matched",""]')==0)
+ cursorId=0
+ tick(1)
+ tip=false
+@@ -206,7 +218,8 @@ tick(2)
+ assert(reads==before and count('"pantheon":null,"why":"chosen"')==1)
+ assert(count('"pantheon_chosen":[1,"B1"]')==1)
+ tick(2)
+-assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==3)
++assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==5)            -- cannot, closed, no_chooser, closed, chosen
++assert(count('"pantheon":null,"why":"cannot"')==1 and count('"pantheon":null,"why":"no_chooser"')==1)
+ 
+ -- C05: the live 14~17 turn log had no update-driven line at all. Reload into a game where
+ -- SetUpdate frames never arrive; only GameCoreEventPublishComplete (no dt) and the clock run.
+@@ -219,7 +232,7 @@ local byIndex=0
+ Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
+ cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
+ Events.LoadScreenClose.fn()
+-assert(count('"turn":5,"version":"C05"')==1)
++assert(count('"turn":5,"version":"C06.1"')==1)
+ assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
+ assert(hide.set==1 and hide.hidden==false)
+ evtick(5)
+@@ -233,13 +246,21 @@ assert(count('"turn":5,"ui":["PantheonChooser","/InGame/PantheonChooser"]')==1)
+ panel=true
+ LuaEvents.PantheonChooser_OpenReligion.fn()
+ assert(count('"turn":5,"pantheon":[[1,"B1"]]')==1)
++-- Live order (C05 log, turn 16): open, close without choosing, reopen, then
++-- ConfirmPantheon -> Close() event first, the founded pantheon after it.
++LuaEvents.PantheonChooser_CloseReligion.fn()
++assert(count('"turn":5,"pantheon":null,"why":"closed"')==1)
++LuaEvents.PantheonChooser_OpenReligion.fn()
++assert(count('"turn":5,"pantheon":[[1,"B1"]]')==2)
++LuaEvents.PantheonChooser_CloseReligion.fn()
++assert(count('"turn":5,"pantheon":null,"why":"closed"')==2)
+ chosen=2
+ Events.PantheonFounded.fn(0)
+-assert(count('"turn":5,"pantheon":null,"why":"chosen"')==1)
++assert(count('"turn":5,"pantheon":null,"why":"chosen"')==1)  -- missing in the C05 live log
+ assert(count('"turn":5,"pantheon_chosen":[2,"B2"]')==1)
+-LuaEvents.PantheonChooser_CloseReligion.fn()
++panel=false
+ evtick(2)
+-assert(count('"turn":5,"pantheon_chosen"')==1)
++assert(count('"turn":5,"pantheon_chosen"')==1 and count('"turn":5,"pantheon":null')==3)
+ -- Camp and hut seen again after the reload; leaving sight is out only.
+ assert(count('"turn":5,"point":["seen","camp",1,0,"new"]')==1)
+ visible=false
+@@ -247,6 +268,173 @@ Events.PlotVisibilityChanged.fn()
+ evtick(1)
+ assert(count('"turn":5,"point":["out","camp",1,0,""]')==1 and count('"turn":5,"point":["gone"')==0)
+ 
++-- C06: revealed fog vs unexplored, stale text, owner by name. Everything below is out of sight.
++turn=6
++local revealed=false
++PlayersVisibility[0].IsRevealed=function() return revealed end
++visible,cursorId,tipText,tip=false,1,"초원",true             -- start on a plain tile
++hiddenReads=0
++Events.LocalPlayerTurnBegin.fn()
++evtick(2)
++cursorId,tipText=0,TEXT
++evtick(6)                                                    -- unexplored: the game has no tooltip
++assert(count('"turn":6,"tip"')==0 and count('"turn":6,"work"')==0)
++revealed=true
++evtick(6)                                                    -- revealed fog, same tile, same text
++assert(count('"turn":6,"tip":[0,0,"fog_matched",""]')==1)
++assert(count('"turn":6,"work":[1,0,0,"캠퍼스",1,"fog_tooltip"]')==1)
++evtick(6)
++assert(count('"turn":6,"work"')==1)                          -- once per turn, tile and text
++-- Cursor moved by scrolling: tile 1 still shows tile 0's text -> stale, never accepted.
++cursorId=1
++evtick(6)
++assert(count('"turn":6,"tip":[1,0,"fog_stale",""]')==1 and count('"turn":6,"work":[1,1,0')==0)
++-- Mouse input rewrites the text for tile 1.
++tipText="소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]2[ICON_Science]과학"
++evtick(6)
++assert(count('"turn":6,"tip":[1,0,"fog_matched",""]')==1)
++assert(count('"turn":6,"work":[1,1,0,"캠퍼스",2,"fog_tooltip"]')==1)
++-- A civilization not met yet: no owner, no work.
++cursorId=0
++tipText="소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학"
++evtick(6)
++assert(count('"turn":6,"tip":[0,0,"fog_owner_unknown",""]')==1)
++assert(count('"turn":6,"work"')==2)
++-- Fog never reaches Map.GetPlot, hint or sites.
++assert(hiddenReads==0)
++assert(has(out[#out],'"hint":null') and has(out[#out],'"sites":[]'))
++visible,revealed,tipText=true,true,TEXT
++
++-- C06.1 (C06 live, turn 19): a completed campus has no "(건설 중)" text.
++turn=7
++local DONE="소유자: 로마(스털링)[NEWLINE]------------------[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학"
++done=true
++cursorId,tipText=1,"초원"
++Events.LocalPlayerTurnBegin.fn()
++evtick(2)
++-- Visible: accepted as site_complete, kept out of hint, sites says complete.
++cursorId,tipText=0,DONE
++evtick(6)
++assert(count('"turn":7,"tip":[0,0,"matched",""]')==1)
++assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)
++assert(has(out[#out],'"hint":null') and has(out[#out],'"district","캠퍼스",true'))
++-- Tooltip and tile disagree on completion: rejected both ways.
++cursorId,tipText=1,"초원"
++evtick(2)
++cursorId,tipText=0,TEXT                                     -- construction text, completed tile
++evtick(6)
++assert(count('"turn":7,"tip":[0,0,"plot_mismatch","complete"]')==1)
++done=false
++cursorId,tipText=1,"초원"
++evtick(2)
++cursorId,tipText=0,DONE                                     -- completed text, tile under construction
++evtick(6)
++assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)  -- no second line
++assert(count('"turn":7,"tip":[0,0,"matched",""]')==1)
++done=true
++-- Two different names on one tooltip are not guessed.
++cursorId,tipText=1,"초원"
++evtick(2)
++cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]피라미드"
++evtick(4)
++assert(count('"turn":7,"tip":[0,0,"parse_fail","multi"]')==1)
++-- City centre name is not a work label.
++cursorId,tipText=1,"초원"
++evtick(2)
++cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]도심"
++evtick(4)
++assert(count('"turn":7,"tip":[0,0,"no_work",""]')==1)
++-- Revealed fog: completed campus -> fog_complete once; pillaged and plain text stay silent.
++visible=false
++hiddenReads=0
++Events.PlotVisibilityChanged.fn()
++cursorId,tipText=1,"초원"
++evtick(2)
++cursorId,tipText=0,DONE
++evtick(6)
++assert(count('"turn":7,"tip":[0,0,"fog_matched",""]')==1)
++assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"fog_complete"]')==1)
++evtick(6)
++assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"fog_complete"]')==1)
++cursorId,tipText=1,"소유자: 로마(스털링)[NEWLINE]캠퍼스 (약탈됨)"
++evtick(6)
++cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]초원"
++evtick(6)
++assert(count('"turn":7,"tip":[1,0,"fog')==0 and count('"turn":7,"tip":[1,0,"parse_fail')==0)
++assert(count('"turn":7,"tip":[0,0,"fog_stale')==0 and count('"turn":7,"work"')==2)
++assert(hiddenReads==0 and has(out[#out],'"hint":null'))
++visible,done,tipText=true,false,TEXT
++
++-- C06.1 final review: per-turn dedupe, science 0/null, wonders, pillage, owner change,
++-- and no city or plot reads on fogged tiles.
++turn=8
++local fogCity=0
++local purchase=Cities.GetPlotPurchaseCity
++Cities.GetPlotPurchaseCity=function(p) if not visible then fogCity=fogCity+1 end return purchase(p) end
++local function away() cursorId,tipText=1,"초원" evtick(2) end
++local function hover(text) cursorId,tipText=0,text evtick(6) end
++local function sci(n) return "소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]"..n.."[ICON_Science]과학" end
++Events.LocalPlayerTurnBegin.fn()
++away() hover(TEXT) away() hover(TEXT)                        -- same tile, same text, twice
++assert(count('"turn":8,"work":[1,0,0,"캠퍼스",1,"site"]')==1)
++away() hover(sci(3))                                         -- science changed in the same turn
++assert(count('"turn":8,"work":[1,0,0,"캠퍼스",3,"site"]')==1)
++away() hover(sci(0))
++assert(count('"turn":8,"work":[1,0,0,"캠퍼스",0,"site"]')==1)       -- 0 is a number, not null
++away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스 (건설 중)")
++assert(count('"turn":8,"work":[1,0,0,"캠퍼스",null,"site"]')==1)    -- no science line
++away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학")
++assert(count('"turn":8,"tip":[0,0,"plot_mismatch","complete"]')==1)
++done=true
++away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학")
++assert(count('"turn":8,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)
++-- Visible pillage: the name on its own line is not taken as complete.
++away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE](약탈됨)")
++assert(count('"turn":8,"tip":[0,0,"parse_fail","pillaged"]')==1)
++-- Wonder: label from GameInfo.Buildings, completion from IsWonderComplete.
++wonder,done=4,false
++away() hover("소유자: 로마(스털링)[NEWLINE]피라미드 (건설 중)")
++assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"site"]')==1)
++assert(has(out[#out],'[1,0,0,"wonder","피라미드",false]'))
++done=true
++away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
++assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"site_complete"]')==1)
++-- Fog: completed wonder, pillage silent, owner change by the tooltip name.
++visible=false
++hiddenReads=0
++Events.PlotVisibilityChanged.fn()
++away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
++assert(count('"turn":8,"work":[1,0,0,"피라미드",null,"fog_complete"]')==1)
++away() hover("소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE](약탈됨)")
++assert(count('"turn":8,"tip":[0,0,"fog')==1)                 -- only the wonder's fog_matched
++PlayerConfigurations[2]={GetCivilizationTypeName=val("SCOTLAND")}
++GameInfo.Civilizations.SCOTLAND={Name="스코틀랜드"}
++local diplomacy=Players[0].GetDiplomacy
++Players[0].GetDiplomacy=val({HasMet=function(_,id) return id==1 or id==2 end})
++away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학")
++assert(count('"turn":8,"work":[2,0,0,"캠퍼스",1,"fog_tooltip"]')==1)  -- captured: new owner, new line
++away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학")
++assert(count('"turn":8,"work":[2,0,0')==1)
++-- Two science lines are not guessed.
++away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스 (건설 중)[NEWLINE]1[ICON_Science]과학[NEWLINE]2[ICON_Science]과학")
++assert(count('"turn":8,"work":[2,0,0,"캠퍼스",null,"fog_tooltip"]')==1)
++-- One line with two yields ending in another yield: no science.
++away() hover("소유자: 스코틀랜드(스털링)[NEWLINE]캠퍼스[NEWLINE]2 과학 1 문화")
++assert(count('"turn":8,"work":[2,0,0,"캠퍼스",null,"fog_complete"]')==1)
++Players[0].GetDiplomacy=diplomacy
++assert(hiddenReads==0 and fogCity==0)
++-- Next turn: the same observation is printed again, once.
++turn=9
++Events.LocalPlayerTurnBegin.fn()
++away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
++away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
++assert(count('"turn":9,"work":[1,0,0,"피라미드",null,"fog_complete"]')==1)
++assert(hiddenReads==0 and fogCity==0)
++visible,done,wonder,tipText=true,false,-1,TEXT
++
++-- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
++assert(count('"fog",""]')==0)
++
+ -- Every C03 line is valid single-line JSON for collector.py.
+ for _,v in ipairs(extra) do
+     assert(not v:find("\n",1,true) and v:find('^VIC666C03|{"turn":%d+,'),v)
+@@ -254,4 +442,4 @@ end
+ if os and os.getenv and os.getenv("VIC666_DEBUG") then
+     for _,v in ipairs(extra) do output(v) end
+ end
+-output("C03 OK (C04·C05 checks included, "..#extra.." C03 lines)")
++output("C03 OK (C04·C05·C06 checks included, "..#extra.." C03 lines)")
+diff --git a/collector.py b/collector.py
+index 5708d9ba3fd610a3ed658206fa3f1a4411f8637d..3aec5e6270a4a35412922d12d8dce66fc713a465 100644
+--- a/collector.py
++++ b/collector.py
+@@ -1,6 +1,7 @@
+ """T01: read the C01 v1 stream, never write raw game logs."""
+ import argparse
+ import json
++import math
+ import os
+ import sqlite3
+ import sys
+@@ -13,6 +14,7 @@ from pathlib import Path
+ # Gemini's modules use top-level imports from src.
+ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+ import c03_adapter
++from site_tracker import SiteObservationTracker, FOG, DIRECT
+ 
+ PREFIX = b"VIC666|"
+ LOADED = b"vic666 collector loaded (C01 v0.1)"
+@@ -38,7 +40,8 @@ def parse(payload):
+ 
+ 
+ class Collector:
+-    def __init__(self, db):
++    def __init__(self, db, *, allow_fog_tooltip=True):
++        self.allow_fog_tooltip = allow_fog_tooltip
+         self.db = db
+         db.executescript("""
+             CREATE TABLE IF NOT EXISTS turns(
+@@ -47,6 +50,11 @@ class Collector:
+             CREATE TABLE IF NOT EXISTS conflicts(
+                 segment TEXT, turn INTEGER, cities INTEGER,
+                 PRIMARY KEY(segment, turn, cities));
++            CREATE TABLE IF NOT EXISTS observation_events(
++                seq INTEGER PRIMARY KEY, segment TEXT NOT NULL, turn INTEGER NOT NULL,
++                scout_seq INTEGER, kind TEXT NOT NULL, payload TEXT NOT NULL);
++            CREATE UNIQUE INDEX IF NOT EXISTS unique_work_event ON observation_events(
++                segment, turn, payload) WHERE kind='work';
+         """)
+         scout.setup(db)
+         self.reset()
+@@ -57,55 +65,98 @@ class Collector:
+         self.last_evaluation = None
+         self.event_turn = -1
+         self.c03_events = []
++        # C06.1 filters the local player in Lua. Player zero may be a rival.
++        self.tracker = SiteObservationTracker(own_id=None)
++        self.pending_work = []
++        self.contacts = set()
++        self.current_sites = []
++        self.sample_turn = -1
++        self.scout_seq = None
++
++    @property
++    def fog_work(self):
++        return {r.coord: r for r in self.tracker.records.values() if r.origin in FOG}
+ 
+     def advance_events(self, turn):
+         if turn > self.event_turn:
+             self.event_turn = turn
+             self.c03_events.clear()
++            self.pending_work.clear()
++
++    def store_event(self, event, kind):
++        # Store only the relevant fields. No raw log lines or unrelated metadata.
++        payload = {kind: event[kind]}
++        if kind == "pantheon" and "why" in event:
++            payload["why"] = event["why"]
++        with self.db:
++            return self.db.execute(
++                "INSERT OR IGNORE INTO observation_events(segment,turn,scout_seq,kind,payload)"
++                " VALUES(?,?,?,?,?)",
++                (self.segment, event["turn"], self.scout_seq, kind,
++                 json.dumps(payload, ensure_ascii=False, allow_nan=False))).rowcount
++
++    def apply_work(self, work):
++        return self.tracker.ingest_c06_work(self.event_turn, work, self.contacts,
++                                             self.current_sites, self.allow_fog_tooltip)
++
++    def update_sites(self, sample):
++        self.sample_turn = sample["turn"]
++        self.contacts = {str(pid) for pid, _, _ in sample["contacts"]}
++        self.current_sites = sample["sites"]
++        self.tracker.sample(self.sample_turn, self.current_sites)
++        if self.sample_turn == self.event_turn:
++            # C06.1 may emit work before its matching VIC666S line.
++            pending = self.pending_work
++            self.pending_work = []
++            for work in pending:
++                if not self.apply_work(work) and work[5] in DIRECT:
++                    self.pending_work.append(work)
+ 
+     def snapshot_events(self, sample):
+-        if sample["turn"] != self.event_turn:
+-            return []
+-        events = []
+-        for event in self.c03_events:
+-            work = event.get("work")
+-            if isinstance(work, list) and len(work) == 6:
+-                # C04 sends owner,x,y,label,science,status. G05 accepts a mapping.
+-                owner, x, y, name, science, status = work
+-                matched = status == "site" and [owner, x, y, "district", name, False] in sample["sites"]
+-                event = dict(event, work={"owner": owner, "coord": [x, y], "district": name,
+-                                          "status": status, "science": science if matched else None})
+-            events.append(event)
++        events = list(self.c03_events) if self.event_turn == sample["turn"] else []
++        for rec in self.tracker.records.values():
++            if rec.last_seen_turn > sample["turn"]:
++                continue
++            if rec.origin not in FOG and rec.coord not in self.tracker.visible:
++                continue
++            status = rec.origin
++            if status == "direct_vision":
++                status = "site_complete" if rec.state == "complete" else "site"
++            events.append(dict(turn=rec.last_seen_turn, work=dict(
++                owner=int(rec.owner), coord=list(rec.coord), district=rec.name,
++                science=rec.science, observed_turn=rec.last_seen_turn,
++                first_seen_turn=rec.first_seen_turn, status=status, source_type=rec.origin)))
+         return events
+ 
+-    def evaluate_latest(self, **options):
++    def evaluate_latest(self, *, new_sample=False, **options):
+         """Evaluate only the current segment's last saved scout sample."""
+         row = self.db.execute(
+-            "SELECT sample FROM scout WHERE segment=? ORDER BY seq DESC LIMIT 1",
++            "SELECT sample,seq FROM scout WHERE segment=? ORDER BY seq DESC LIMIT 1",
+             (self.segment,),
+         ).fetchone()
+         if row is None:
+             return None
+         d = json.loads(row[0])
+         self.advance_events(d["turn"])
++        if new_sample:
++            self.scout_seq = row[1]
++            self.update_sites(d)
++        options.setdefault("allow_fog_tooltip", self.allow_fog_tooltip)
+         met = {pid for pid, kind, _ in d["contacts"] if kind == "major"}
+         minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
+         owners = {land[0] for land in d.get("lands", ())} - minors
+-        districts = {"캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT"}
+         points = d.get("points", ())
+         return c03_adapter.evaluate_c03_snapshot({
+             "c03_events": self.snapshot_events(d),
+             "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
+             "contacts": [{"civ_id": str(pid), "official_met": pid in met}
+                          for pid in sorted(met | owners)],
+-            "sites": [{"owner": str(pid), "coord": (x, y), "district": districts.get(name, name),
+-                       "status": "completed" if done else "under_construction"}
+-                      for pid, x, y, kind, name, done in d["sites"] if kind == "district"],
++            "met_minors": sorted(minors),
+             "villages": [{"coord": (x, y), "distance": dist}
+                          for x, y, kind, dist in points if kind == "hut" and dist > 0],
+             "outposts": [{"coord": (x, y), "dist_city": dist}
+                          for x, y, kind, dist in points if kind == "camp" and dist >= 0],
+-        }, **options)
++        }, tracker=self.tracker, **options)
+ 
+     def feed(self, line):
+         if scout.PREFIX in line:
+@@ -114,7 +165,7 @@ class Collector:
+             except (ValueError, RecursionError):
+                 return "정찰 거부"
+             if result not in ("정찰 중복", "정찰 역순 보류"):
+-                self.last_evaluation = self.evaluate_latest()
++                self.last_evaluation = self.evaluate_latest(new_sample=True)
+             return result
+         if b"VIC666 Scout scan failed" in line:
+             return "정찰 스캔 오류 · Lua.log에서 VIC666 Scout scan failed 확인"
+@@ -133,17 +184,63 @@ class Collector:
+                     work = event["work"]
+                     if (not isinstance(work, list) or len(work) != 6
+                             or not all(map(scout.number, work[:3]))
+-                            or (work[4] is not None and type(work[4]) not in (int, float))):
++                            or not scout.label(work[3])
++                            or work[5] not in (*DIRECT, *FOG, "tooltip-only", "conflict")
++                            or (work[4] is not None and (type(work[4]) not in (int, float)
++                                                       or not math.isfinite(work[4])))):
++                        return "C03 형식 오류"
++                if "tip" in event:
++                    tip = event["tip"]
++                    if (not isinstance(tip, list) or len(tip) not in (3, 4)
++                            or not all(map(scout.number, tip[:2]))
++                            or not all(isinstance(v, str) for v in tip[2:])):
+                         return "C03 형식 오류"
+                 if "pantheon_chosen" in event:
+                     chosen = event["pantheon_chosen"]
+                     if not isinstance(chosen, list) or len(chosen) != 2 or not scout.number(chosen[0]):
+                         return "C03 형식 오류"
+                 message = "C03 · " + json.dumps(event, ensure_ascii=False)
++                tip = event.get("tip")
++                if isinstance(tip, list) and len(tip) >= 3:
++                    message += {
++                        "plot_mismatch": " · 현재 칸과 공사 문구 불일치",
++                        "not_foreign": " · 상대 공사 아님",
++                        "fog_matched": " · 안개 공사 툴팁 확인",
++                        "fog_stale": " · 이전 칸 문구 제외",
++                        "fog_owner_unknown": " · 소유자 미확인으로 제외",
++                    }.get(str(tip[2]), "")
++                    if tip[2:] == ["plot_mismatch", "complete"]:
++                        message += " · 완공 상태 불일치"
++                    if tip[2:] == ["parse_fail", "multi"]:
++                        message += " · 지구 또는 불가사의 이름 중복"
++                    if tip[2:] == ["parse_fail", "pillaged"]:
++                        message += " · 약탈 문구 제외"
+                 if "point" in event:
+                     message += scout.hut_event(self.db, self.segment, event["turn"], event["point"])
+                 if event.keys() & {"tip", "point", "work", "pantheon", "pantheon_chosen"}:
++                    kind = next((k for k in ("work", "tip", "pantheon", "pantheon_chosen")
++                                 if k in event), None)
++                    if kind and not self.store_event(event, kind):
++                        return "동일 턴 공사 관측 중복"
+                     self.advance_events(event["turn"])
++                    if tip and tip[2:] == ["not_foreign", "own"] and event["turn"] == self.event_turn:
++                        coord = tuple(tip[:2])
++                        self.tracker.retire_own_tile(self.event_turn, coord)
++                        self.pending_work = [w for w in self.pending_work if tuple(w[1:3]) != coord]
++                    work = event.get("work")
++                    if work and work[5] in (*DIRECT, *FOG):
++                        if event["turn"] < self.event_turn:
++                            self.tracker.note_older(event["turn"], work)
++                            return "역순 관측 보류"
++                        if self.sample_turn != self.event_turn:
++                            self.pending_work.append(work)
++                            return message + " · 정찰 표본 대기"
++                        if not self.apply_work(work):
++                            if work[5] in DIRECT:
++                                self.pending_work.append(work)
++                            return message + " · 관측 제외 · 직접 시야, 접촉 또는 상태 확인 필요"
++                        self.last_evaluation = self.evaluate_latest()
++                        return message
+                     if event["turn"] == self.event_turn:
+                         self.c03_events.append(event)
+                         # UI-only changes need not produce another VIC666S line.
+@@ -154,7 +251,7 @@ class Collector:
+                                 self.c03_events.pop()
+                                 return "C03 형식 오류"
+                 return message
+-            except (ValueError, RecursionError):
++            except (ValueError, TypeError, OverflowError, RecursionError):
+                 return "C03 형식 오류"
+         if b"VIC666 Scout ready T03.3" in line:
+             return "T03.3 정찰 모드 로드"
+@@ -208,6 +305,15 @@ class Reader:
+         self.tail = b""
+         self.identity = None
+ 
++    def start_at_end(self, path):
++        """Checkpoint the previous game log without sending it to the collector."""
++        with path.open("rb") as stream:
++            stat = os.fstat(stream.fileno())
++            self.identity = stat.st_dev, stat.st_ino
++            self.offset = stat.st_size
++            stream.seek(max(0, self.offset - 128))
++            self.tail = stream.read(min(128, self.offset))
++
+     def poll(self, path, live=True):
+         with path.open("rb") as stream:
+             stat = os.fstat(stream.fileno())
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 34cc6bcab082365bb4e154782c23aed2f83a1b0c..9ebf6054d856787c84d822296f344f99ab2ad06b 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -22,4 +22,14 @@ VIC666|{"v":1,"kind":"turn_start","turn":12,"cities":2}
+ 
+ ## T03 정찰 기록
+ 
+-C01과 독립된 VIC666S| 접두어 뒤에 JSON 한 건을 기록합니다. v1은 v, turn, visible, revealed, contacts, sites를 사용합니다. v2는 lands(소유자와 영토 또는 도심), points(현재 보이는 마을과 주둔지), hint(화면의 문명·도시·공사명 또는 null)를 추가합니다. 배열 순서와 검증은 scout.py의 validate가 정의합니다. 정찰은 턴 내 여러 관측을 허용하며 이전 구간과 미래 표본은 추천에서 제외합니다. 툴팁은 과거 정보일 수 있으며 시야 밖의 실제 상태를 조회하지 않습니다.
++C01과 독립된 VIC666S| 접두어 뒤에 JSON 한 건을 기록합니다. v1은 v, turn, visible, revealed, contacts, sites를 사용합니다. v2는 lands(소유자와 영토 또는 도심), points(현재 보이는 마을과 주둔지), hint(화면의 문명·도시·공사명 또는 null)를 추가합니다. 배열 순서와 검증은 scout.py의 validate가 정의합니다. 정찰은 턴 내 여러 관측을 허용하며 이전 구간과 미래 표본은 추천에서 제외합니다.
++
++## T06 안개 툴팁
++
++[C06 원본 대조 보고서](submissions/C06.md) 2절에 따르면 게임의 PlotToolTip.lua 703~734행에서 미탐험 칸은 툴팁이 없고, 탐험한 안개 칸은 툴팁을 갱신할 때 현재 상태를 표시합니다. 커서를 옮길 때 이전 칸 문구가 남을 수 있어 C06은 갱신과 유지 시간을 검사합니다. C06은 탐험한 안개 칸에서 화면에 표시된 공사 툴팁만 관측합니다. 시야 밖 칸 데이터를 직접 조회하지 않습니다. 이후 턴에는 마지막 관측 턴을 유지하며 현재 상태로 단정하지 않습니다.
++
++수집기는 같은 턴의 공식 접촉 목록으로 소유자를 대조합니다. 안개 관측은 VIC666C03의 work로 전달하며 VIC666S의 sites 또는 hint에 합치지 않습니다. 같은 구간 안에서 좌표별로 마지막 관측을 기억하고 구간이 바뀌면 비웁니다. [G06](submissions/G06.md)에 따라 직접 시야가 우선하며, 시야를 잃은 뒤 더 나중 턴의 툴팁으로 갱신할 수 있습니다.
++
++## T06.1 완공 관측
++
++[수집 인터페이스](submissions/C06.md) 9절과 [평가 기준](submissions/G06.1.md)에 따라 work와 정찰 표본을 구간별로 대조합니다. SQLite observation_events에 정규화한 UI 이벤트를 저장하고 src/site_tracker.py에서 좌표·종류·이름별 활성 상태를 관리합니다. 소유자 변경 시 이전 상태를 평가 대상에서 제외합니다. [T06.1](submissions/T06.1.md)에 검증 사례와 한계를 기록했습니다.
+diff --git a/docs/HANDOFF.md b/docs/HANDOFF.md
+index 963c788c7af60c42f6ac7d2021907a73f8f0c395..0c23275a90d126b8c82e9b927f57f1e628e58422 100644
+--- a/docs/HANDOFF.md
++++ b/docs/HANDOFF.md
+@@ -1,5 +1,15 @@
+ # 진행 상황과 인수인계
+ 
++## T06.1 · 완공 관측 통합, Windows 실기 대기
++
++[실행 안내, 실기 체크리스트 및 검증 결과](submissions/T06.1.md)부터 확인합니다. T06 a833732 위에 PR #8 14ee021 및 PR #9 e521249를 반영했습니다. 기존 C06 로그에서는 19턴에 완공이 확인됐지만 완공 후 과학 수치는 미확인입니다. 다음 실기에서는 **정찰병 이동 전 site_complete → 이동 후 fog_complete → 다음 턴 재확인** 순서로 검사합니다.
++
++감시창 4번은 C05·C05.1·C06을 백업 후 갱신합니다. 새 observation_events 표는 구간별 work·tip·종교관 이벤트를 저장합니다. 과거 구간 자료와 모의 시험을 섞지 않습니다. 아래는 이전 버전 기록입니다.
++
++## T06 · C06과 G06 통합, Windows 실기 대기
++
++[설치와 시험 결과](submissions/T06.md)를 먼저 확인합니다. 기준 커밋은 7ad6ceb과 PR #8 1163dba입니다. 다음 실기에서는 4번으로 업데이트하고 새 로그의 C06 버전, 접촉한 문명의 안개 툴팁, 다음 턴 감쇠와 직접 시야 전환을 확인합니다. 아래 절차는 이전 버전 기록입니다.
++
+ ## T05 · C04와 G05 통합 완료, Windows 실기 대기
+ 
+ [Claude C04](submissions/C04.md) 접수 완료(#8, `affe660`). [T04](submissions/T04.md) 완료(`753aa44`). `t05-merge`에 C04와 T04·[G04](submissions/G04.md)를 통합했다. [Gemini G05](submissions/G05.md) 원본 어댑터와 시험을 반영했다. 아래 절차가 C04 문서의 수동 설치 안내를 대체한다.
+diff --git a/docs/submissions/C05.md b/docs/submissions/C05.md
+index f1369e9e7635f2915ca3ceb2a4d481312e6acf89..c53f65faf89cc58a5066c4e1b597ce495bd2d218 100644
+--- a/docs/submissions/C05.md
++++ b/docs/submissions/C05.md
+@@ -115,9 +115,56 @@ Lua 5.1.5(LuaBinaries Win64), Python 3.12.10, Windows.
+ 
+ ## 6. 통합 시 주의점 (ChatGPT 영역, 제안만)
+ 
+-- **launcher.py**: 사용자 PC에는 C04가 설치되어 있습니다. C04 → C05 자동 백업과 업데이트를 하려면 다음 항목이 필요합니다. modinfo와 xml 해시는 C03과 같습니다.
+-  `LEGACY["C04"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', 'd0506fbce6abf8df64de534ad7d1147b1256f791d388b02b1c2e0179a5b9b43c')`
+-  C05 Lua SHA-256은 `53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98`입니다. 메뉴 문구의 "C04" 표기도 갱신이 필요합니다.
++- **launcher.py**: C04 → C05 업데이트용 `LEGACY["C04"]`는 `t05-merge`(7ad6ceb)에 이미 반영되어 실기에서 "C05 C04 백업 완료"를 확인했습니다. C05 → C05.1 업데이트에는 다음 항목이 필요합니다. modinfo와 xml 해시는 C03·C04와 같습니다.
++  `LEGACY["C05"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98')`
++  C05.1 Lua SHA-256은 `3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91`입니다.
++- **감시창 첫 구간**: 실기 화면의 첫 구간 `4b1a557e`는 `"version":"C04"`를 보였습니다. 이는 게임 실행 전 남아 있던 이전 Lua.log(C04 실행분)를 읽은 것으로, 새 로그는 다음 구간 `f8fc01c6`으로 저장되었습니다. 혼동을 막으려면 4번 실행 시 기존 로그의 끝부터 감시하거나 "이전 로그" 표시를 붙이는 방안을 제안합니다.
++- **새 tip 단계**: `plot_mismatch`(세부 `none`/`label`)는 진단 문자열로만 쓰고 추천에 쓰지 않아야 합니다.
+ - **collector.py**: 새 `ui` 값(`context`, `update`)은 기존처럼 `C03 · {json}`으로 표시되고 평가 이벤트에는 들어가지 않습니다. 필요하면 `"ui":["update","event"]`를 "툴팁·종교관 폴링: 이벤트 구동"처럼 번역해 주세요.
+ - `not_foreign` 단계는 `c03_adapter`의 `tip_diagnostics`에 진단 문자열로만 들어갑니다. 추천에 쓰지 않아야 합니다.
+ - 원본 로그와 화면 캡처는 저장소에 올리지 않았습니다. 2.1절의 실기 근거는 로그 몇 줄을 요약한 것입니다.
++
++## 7. C05 실기 대조와 C05.1 수정 (2026-12-17)
++
++### 7.1 턴별 행동과 로그 대조 (C05 설치, 13~17턴, DB 구간 `f8fc01c6`)
++
++| 턴 | 사용자 행동 | 로그·DB | 판정 |
++|---|---|---|---|
++| 로드 | START.cmd 4번, C05 설치 | `"version":"C05"`, `"ui":["context","hidden"]` → `"unhidden"`, 이어서 `"ui":["update","event"]`와 `"ui":["update","frame"]` | **원인 확정.** 컨텍스트가 숨김이라 프레임 갱신이 없었고, 숨김 해제 후 프레임이 도착함 |
++| 14 | 정찰병이 부족 마을 방문, 전사가 야만인 투척병 공격 | 마을 3곳 `seen`, (17,29) 거리 0 후 `gone … in_sight` 1회 | 정상. 야만인 유닛만으로는 주둔지를 기록하지 않음(설계대로) |
++| 15 | 스코틀랜드 국경 발견(도시 미발견), 전사 요새화 | lands `[7,"스코틀랜드","스털링",16,27,false]`, 조우 전이라 contacts에 스코틀랜드 없음 | 정상 |
++| 16 | 스털링 도심 발견, 환대로 시야 개방, 안개 속 캠퍼스, 난마돌 발견 | 도심 `[…,16,25,true]`, 스코틀랜드 `major` 접촉, 난마돌 `minor`. 캠퍼스 칸은 `"tip":[15,25,"fog","work"]`. `sites`는 비어 있음 | 정상. 캠퍼스는 현재 시야 밖이라 수집 제외 규칙대로 과학 수치를 읽지 않음 |
++| 16 | (위 직후) 도심으로 커서 이동 | `"tip":[16,25,"dwell_short","lost:fog@0.00"]` | **오판정 위험.** 도심 칸에 이전 칸의 캠퍼스 문구가 남은 채 후보가 됨. 1초 유지되었다면 도심 좌표에 캠퍼스로 수락될 수 있었음 |
++| 16 | 종교관 화면 열기 → 선택 없이 닫기 → 다시 열기 → 신성의 반짝임 선택 | 후보 21개 → `closed` → 후보 21개 → `closed` → `pantheon_chosen":[5,"신성의 반짝임"]` | 열기·닫기·재열기는 정확히 일치. **선택 직후 `"why":"chosen"` 누락** |
++| 14~17 | 커서가 안개 칸을 지남 | 건설 문구 없는 `"fog",""` 줄 38건 | **잡음.** 수집기 이벤트 목록을 채움 |
++| 17 | 대표단 수락, 쿠마이 건설 | 시야·lands만 변화, 새 공사 없음 | 정상 |
++
++### 7.2 원인
++
++- **`why:chosen` 누락**: 선택 확정 시 `ConfirmPantheon`이 `Close()`를 먼저 호출해 `"null","closed"`가 기록됩니다. 이후 종교관이 생겨도 값이 똑같이 null이라 바뀐 것으로 보지 않았습니다.
++- **도심 후보**: 게임 툴팁은 새 칸 문구로 바뀌기 전까지 이전 칸 문구를 유지합니다. C05는 커서 칸의 소유자·도시만 대조하고, 그 칸에 실제로 해당 지구나 불가사의가 있는지는 확인하지 않았습니다.
++- **fog 잡음**: C05는 툴팁 컨트롤만 있으면 모든 안개 칸을 기록했습니다.
++
++### 7.3 C05.1 수정 (`VIC666Scout.lua`, 버전 `"C05.1"`)
++
++1. 종교관 상태 비교에 사유를 포함합니다. 따라서 `closed` 뒤에 `chosen`이 1회 기록됩니다. 시작 시 닫힘은 C04처럼 출력하지 않습니다. 화면을 열었는데 만들 수 없는 `cannot`, 컨트롤이 없는 `no_chooser`도 바뀔 때 1회씩 기록됩니다.
++2. 툴팁 후보는 현재 보이는 그 칸의 불가사의 또는 지구(도심 제외) 이름이 툴팁 항목과 같을 때만 인정합니다. 다르면 `"tip":[x,y,"plot_mismatch","none|label"]`을 남기고 버립니다. 보이는 칸의 지형 정보만 읽으므로 공개 정보 원칙을 지킵니다.
++3. `fog`는 건설 문구가 있을 때만 `"fog","work"`로 기록합니다.
++
++### 7.4 검증 (모의 시험)
++
++- `check_c03.lua`: `C03 OK (C04·C05·C05.1 checks included, 59 C03 lines)`
++  - 이전 칸 캠퍼스 문구가 지구 없는 칸 위에 남은 경우: `"lost:plot_mismatch@0.50"`, `"plot_mismatch","none"`이 나오고 `matched`는 0건
++  - 실기 순서(열기 → 닫기 → 재열기 → 닫기 → 선택 확정): `closed` 2회, `chosen` 1회, `pantheon_chosen` 1회
++  - `"fog",""`는 0건
++- `check_t031_mock.py`, `check_t032_mock.py` 통과
++- unittest: PR #8 21개, `t05-merge` 24개 모두 OK
++- `launcher.check()` 통과
++- 수집기에 59줄을 모두 넣어 형식 오류 0건
++
++### 7.5 남은 실기 확인
++
++- **과학 수치**: 이번 실기에서는 캠퍼스가 현재 시야에 들어오지 않아 확인할 수 없었습니다. 정찰병을 캠퍼스가 보이는 칸에 세운 뒤 커서를 1초 이상 두고, `matched`와 `"work":[7,15,25,"캠퍼스",1,"site"]`를 확인해 주세요.
++- **종교관**: 선택 직후 `"why":"chosen"` 1회가 나오는지 확인합니다.
++- **도심**: 도심 위에 커서를 올렸을 때 `plot_mismatch`만 나오고 `matched`가 없는지 확인합니다.
++- **야만인 주둔지**: 아직 발견하지 못했습니다.
+\ No newline at end of file
+diff --git a/docs/submissions/C06.md b/docs/submissions/C06.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd4586c126b31057523ee56c6f7cd2279ad3d7e8
+--- /dev/null
++++ b/docs/submissions/C06.md
+@@ -0,0 +1,302 @@
++# C06 · 탐험한 안개 칸의 툴팁 관측(fog_tooltip)
++
++담당: Claude(게임 수집부)
++기준: PR #8 `c03-visible-scout`(7775259, C05.1)
++같은 요청으로 ChatGPT T06(수집기·어댑터·실행기)과 Gemini G06(가중치)이 진행 중입니다. 출력 형식은 세 과제 모두 아래 3.2절 기준입니다.
++
++## 1. 결과물
++
++| 경로 | 변경 |
++|---|---|
++| `mod/VIC666Scout/UI/VIC666Scout.lua` | 버전 `"C06"`. 안개 칸 툴팁 수락, 미탐험 구분, 이전 칸 문구 거부, 문명 이름 → 소유자 번호 |
++| `check_c03.lua` | C06 구간 추가, C04 안개 기대값 갱신 |
++| `docs/submissions/C06.md` | 이 보고서 |
++
++`VIC666S|` v2 형식과 `sites`·`hint`·`points`는 바꾸지 않았습니다. 세 값은 계속 현재 시야만 담습니다. modinfo, xml, collector.py, scout.py, launcher.py도 수정하지 않았습니다.
++
++## 2. 근거 (게임 원본, `Base/Assets/UI/ToolTips/PlotToolTip.lua`)
++
++- **툴팁이 뜨는 조건** (703~734행)
++  - `ShowPlotInfo`는 `PlayersVisibility:IsRevealed(plotId)`가 거짓이면 `ClearView()`로 툴팁을 숨깁니다. 미탐험 칸에는 툴팁이 없습니다.
++  - 참이면 `FetchData(pPlot)`로 실제 칸 데이터를 읽습니다. 시야 확인이 없어서, 탐험한 안개 칸의 툴팁은 지도 그림과 달리 현재 상태를 보여 줍니다.
++- **문구가 바뀌는 시점**
++  - 문구는 `View()`에서 즉시 `PlotDetails:SetText`로 바뀝니다(580행). 지연 시간(`SetPauseTime`)은 표시 애니메이션에만 적용됩니다.
++  - 갱신은 마우스 입력 때 `RealizeNewPlotTooltipMouse`(833행)가 호출될 때만 일어납니다. 키보드 스크롤처럼 마우스 입력 없이 커서 칸이 바뀌면 이전 칸 문구가 계속 남습니다.
++
++## 3. 설계
++
++### 3.1 안개 칸 처리 순서 (`readTip`)
++
++1. 안개 칸에서 읽는 것은 두 가지뿐입니다. `IsVisible`·`IsRevealed` 플래그와 화면 툴팁 글자입니다. `Map.GetPlot`과 `Cities` 같은 칸 데이터는 읽지 않습니다.
++2. `IsRevealed`가 거짓인 칸(미탐험)은 기록하지 않습니다.
++3. 툴팁이 떠 있지 않거나 건설 문구가 없으면 기록하지 않습니다. C05.1의 잡음 제거를 유지합니다.
++4. 커서가 칸을 옮겼는데 문구가 직전 칸에서 읽은 문구와 같으면 `"tip":[x,y,"fog_stale",""]`로 남기고 버립니다. 서로 다른 칸의 툴팁이 글자까지 같을 때도 보수적으로 버립니다.
++5. 문구는 시야 칸과 같은 함수(`parseTip`)로 해석합니다. 문명·도시·항목·과학 수치를 읽고, 실패하면 `parse_fail`/`no_work`를 남깁니다.
++6. 문명 이름은 이미 접촉한 주요 문명·도시국가의 공개 이름과 맞춰 소유자 번호로 바꿉니다. 자유 도시와 야만인은 제외합니다.
++   - 내 문명: `not_foreign`/`own`
++   - 맞는 상대가 없거나 둘 이상: `fog_owner_unknown`
++   - 도시 이름은 칸 데이터로 검증할 수 없어 툴팁 문구를 그대로 씁니다.
++7. 같은 칸·같은 문구로 1초 이상 유지되면 수락합니다. `"tip":[x,y,"fog_matched",""]`와 work 한 줄을 남깁니다. work는 턴·칸·문구·과학 조합당 1회입니다.
++
++### 3.2 출력 형식 (확정)
++
++```
++VIC666C03|{"turn":T,"work":[owner,x,y,"지구·불가사의명",science 또는 null,"fog_tooltip"]}
++VIC666C03|{"turn":T,"tip":[x,y,"fog_matched"|"fog_stale"|"fog_owner_unknown",""]}
++```
++
++- work 배열의 길이와 앞 다섯 칸의 타입은 기존과 같습니다. 그래서 현재 `collector.py`의 형식 검사를 그대로 통과합니다.
++- 현재 시야 칸은 기존 status를 그대로 씁니다: `"site"`, `"conflict"`, `"tooltip-only"`.
++- 안개 관측은 `hint`를 바꾸지 않습니다. 따라서 `VIC666S` 줄에는 나타나지 않습니다.
++
++## 4. 검증 절차와 실제 결과 (모의 시험, 2026-12-17)
++
++Lua 5.1.5, Python 3.12.10, Windows.
++
++| 시험 | 결과 |
++|---|---|
++| `check_c03.lua` (C06 Lua) | `C03 OK (C04·C05·C06 checks included, 66 C03 lines)` |
++| 대조: 같은 시험 + C05.1 Lua(버전만 맞춤) | 114행 안개 수락 단언에서 실패 |
++| `check_t031_mock.py`, `check_t032_mock.py` | 통과 |
++| unittest | PR #8 21개, 최신 `t05-merge`(7ad6ceb)에 C06 파일을 넣고 24개, 모두 OK |
++| `launcher.check()` | 두 트리 모두 통과 |
++| `t05-merge` 수집기에 C03 66줄 투입 | 66줄 모두 수용, 형식 오류 0 |
++
++C06 구간이 확인하는 것 (모두 시야 밖, `hiddenReads==0`):
++
++- **미탐험**: 건설 툴팁 문구가 있어도 tip·work 0건
++- **탐험한 안개, 같은 칸 유지**
++  - `fog_matched` 1회
++  - `"work":[1,0,0,"캠퍼스",1,"fog_tooltip"]` 1회, 반복 갱신해도 1회
++- **스크롤로 칸만 바뀌고 문구가 그대로인 경우**: `"tip":[1,0,"fog_stale",""]`, work 0건
++- **마우스 입력으로 문구가 바뀐 경우**: `"work":[1,1,0,"캠퍼스",2,"fog_tooltip"]`
++- **접촉 전 문명(스코틀랜드) 문구**: `fog_owner_unknown`, work 증가 없음
++- **현재 시야 전용 값**: `hint`는 null, `sites`는 빈 배열 유지
++- **C04 구간**: 커서가 있던 칸이 안개로 바뀌면 C05.1의 `"fog","work"` 대신 `fog_matched`와 `fog_tooltip` work가 나옵니다. 기대값을 이에 맞게 바꿨습니다.
++
++## 5. 미확인 사항
++
++- **실기 미실행.** 다음은 실제 게임에서 확인해야 합니다.
++  - 실제 안개 칸에서 툴팁 문구가 C05 실기와 같은 형식인지
++  - 키보드 스크롤 시 `fog_stale`이 나오는지
++- **공개 이름이 툴팁과 다를 가능성**: 공개 이름은 `GetCivilizationShortDescription`이고 툴팁은 `LOC_TOOLTIP_CITY_OWNER`입니다. 모드 환경에서 문명 이름 표기가 다르면 `fog_owner_unknown`이 나옵니다.
++- **도시 이름 미검증**: 안개 칸에서는 도시 이름을 칸 데이터로 확인하지 않습니다.
++- **같은 문구 오거부**: 인접한 두 칸의 툴팁이 글자까지 같으면 정상 관측도 `fog_stale`로 버립니다.
++
++## 6. 실기 체크리스트 (C06 설치 후)
++
++1. 로드 직후 `"version":"C06"`을 확인합니다.
++2. 검은 미탐험 칸에 커서를 올립니다. `tip`·`work`가 없어야 합니다.
++3. 안개 속 상대 공사 칸(예: 스털링 캠퍼스)에 마우스로 커서를 옮겨 1초 이상 둡니다. `fog_matched`와 `"work":[7,15,25,"캠퍼스",1,"fog_tooltip"]`이 나와야 합니다.
++4. 커서를 다른 칸에 두고 키보드로 지도를 스크롤해, 마우스를 움직이지 않은 채 커서 아래 칸만 바꿉니다. `fog_stale`이 나오고 work가 없어야 합니다.
++5. 같은 공사를 현재 시야로 볼 때 기존 `"site"` work와 hint가 나오는지 확인합니다.
++
++## 7. 통합 시 주의점 (제안)
++
++- **T06 (ChatGPT)**
++  - `snapshot_events`는 지금 `status=="site"`인 경우에만 science를 넘깁니다. `fog_tooltip`은 sites 대조 없이 science를 넘기고, source_type `"fog_tooltip"`으로 분리해 주세요.
++  - tip 번역에 `fog_matched`, `fog_stale`, `fog_owner_unknown`을 추가해 주세요.
++- **launcher.py**: C05.1(`3651e7c8…3f91`) → C06 업데이트에는 아래 항목이 필요합니다. 사용자 PC에 C05가 남아 있다면 T06 요청에 적은 `LEGACY["C05"]`도 함께 필요합니다.
++  `LEGACY["C05.1"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91')`
++  C06 Lua SHA-256은 `96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7`입니다.
++- **G06 (Gemini)**: observed_turn은 work 줄의 turn입니다. 안개 관측은 hint와 sites에 들어가지 않으므로 현재 시야 관측과 겹쳐 계산되지 않습니다.
++- **ARCHITECTURE.md**: "툴팁은 과거 정보일 수 있으며"라는 문장은 2절 근거와 맞지 않습니다. T06에서 정정해 주세요.
++
++## 8. C06 실기 대조와 C06.1 수정 (2026-12-17)
++
++### 8.1 C06 실기 결과 (사용자 Lua.log, 14~24턴, 버전 줄 `"version":"C06"`)
++
++- **16턴, 안개 속 스털링 캠퍼스(건설 중)**: 5초 커서 → `"tip":[15,25,"fog_matched",""]`, `"work":[7,15,25,"캠퍼스",1,"fog_tooltip"]` 1회. 미탐험 칸 기록 0건.
++- **17턴, 같은 캠퍼스를 시야 안에서**: `"work":[7,15,25,"캠퍼스",1,"site"]`. 시야 안 캠퍼스 과학 수치를 처음 확인했고, 16턴 안개 툴팁 값(1)과 같습니다.
++- **내 지구**: 아레티움 캠퍼스, 로마 정부청사 → `not_foreign` `own`.
++- **19턴, 같은 캠퍼스를 다시 안개로 보낸 뒤 커서**: 기록 0건. 19턴 시작 sites에서 완성 여부가 `true`로 바뀌었습니다(완공). 완공 지구의 툴팁에는 "(건설 중)"이 없고, C06은 이 문구가 있을 때만 해석했습니다. **C06.1에서 수정합니다.**
++- **확인하지 못한 항목**: `fog_stale`(키보드 스크롤 시험 미실시), 야만인 주둔지(`camp`, 미발견).
++- **turns.db**: VIC666S 표본과 hut_state만 저장됩니다. work·tip 줄 저장은 T06 반영 전입니다.
++
++### 8.2 C06.1 수정 (`VIC666Scout.lua`, 버전 `"C06.1"`)
++
++1. **완공 지구·불가사의 인식**: 툴팁의 한 줄이 GameInfo의 지구 이름(도심, InternalOnly 제외) 또는 불가사의 이름(`IsWonder`)과 정확히 같으면 완공으로 봅니다. "(건설 중)"이 있으면 기존대로 공사 중입니다.
++   - 약탈된 지구("캠퍼스 (약탈됨)")는 어느 쪽에도 맞지 않아 기록하지 않습니다.
++   - 서로 다른 이름이 두 개 나오면 추측하지 않고 `"tip":[x,y,"parse_fail","multi"]`로 버립니다.
++2. **출력 (work 6칸 배열 형식은 그대로, status 값만 추가)**
++   - 안개 칸 완공: `"work":[owner,x,y,"캠퍼스",science,"fog_complete"]` (기존 공사 중은 `fog_tooltip`)
++   - 시야 안 완공: `"work":[owner,x,y,"캠퍼스",science,"site_complete"]` (기존 공사 중은 `site`)
++3. **시야 안 완공 여부 대조**: 툴팁의 공사 중/완공이 칸 데이터(`IsComplete`, `IsWonderComplete`)와 다르면 `"tip":[x,y,"plot_mismatch","complete"]`로 버립니다.
++4. **바뀌지 않은 것**: `hint`는 C03 뜻대로 "커서 아래 상대 공사 중 지구"만 담습니다(완공은 `null`). `sites`, `VIC666S` v2, 안개 칸 무접근(`Map.GetPlot` 미호출), `fog_stale`·`fog_owner_unknown` 규칙.
++5. **잡음 변화**: 내 완공 지구에 커서를 올리면 `not_foreign` `own`이 칸·턴당 한 번 나옵니다(기존에는 공사 중일 때만).
++
++### 8.3 모의 시험 (이 환경, Lua 5.1.5)
++
++- `check_c03.lua`: `C03 OK (C04·C05·C06 checks included, 78 C03 lines)`. 추가 검사 항목: 시야 안 완공 `site_complete`와 hint null, 완공 여부 불일치 `plot_mismatch complete`, `parse_fail multi`, 도심 제외, 안개 완공 `fog_complete` 1회, 약탈·일반 문구 무기록, 안개 칸 무접근.
++- C06 Lua를 같은 검사로 돌리면(버전 문자열만 맞춤) 첫 `site_complete` 검사(316행)에서 실패합니다.
++- `check_t031_mock.py`, `check_t032_mock.py` 통과, `python -m unittest` 통과.
++- `collector.py`: 모의 시험의 C03 줄 78개를 모두 오류 없이 받았습니다.
++- **미확인**: 완공 지구 툴팁의 실제 글자(지구 이름만 한 줄로 나오는지, 산출량 줄 형식)는 게임 원본 확인이나 실기가 필요합니다. 다르면 `no_work`가 나오고 기록은 생기지 않습니다.
++
++### 8.4 실기 체크리스트 (C06.1 설치 후)
++
++1. 버전 줄 `"version":"C06.1"` 확인.
++2. 안개 속 **완공된** 상대 지구(예: 스털링 캠퍼스)에 마우스로 커서를 1초 이상 → `fog_matched`, `"work":[7,15,25,"캠퍼스",N,"fog_complete"]`.
++3. 같은 지구를 시야 안에서 커서 1초 이상 → `"work":[...,"site_complete"]`, VIC666S `hint`는 `null`.
++4. 6절의 `fog_stale` 시험(마우스 고정, 키보드 스크롤)도 함께 진행.
++5. `no_work`가 완공 지구 칸에 나오면 그 칸의 툴팁 스크린샷을 함께 올려 주세요(문구 형식 확인용).
++
++### 8.5 통합 시 주의점 (제안)
++
++- **T06 (ChatGPT)**: status `fog_complete`, `site_complete`를 받아 완공 관측으로 분리하고, tip 번역에 `parse_fail multi`, `plot_mismatch complete`를 추가해 주세요.
++- **G06 (Gemini)**: 완공 관측은 "공사 중" 가중과 다르게 다뤄야 합니다(완공 = 이미 산출 중).
++- **launcher.py**: C06 → C06.1 업데이트에는 아래 항목이 필요합니다. modinfo와 xml 해시는 이전과 같습니다.
++  `LEGACY["C06"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7')`
++  C06.1 Lua SHA-256은 9절 최종 검토 후 값(9.11절)을 쓰세요. 15125fc의 `37f51ac0…0820`은 설치된 적 없는 중간본입니다.
++
++## 9. C06.1 최종 검토와 T06.1 통합용 인터페이스 명세 (2026-12-17)
++
++기준: PR #8 `c03-visible-scout`, 검토 시작 시 최신 커밋 `15125fc`. 버전 문자열은 `"C06.1"` 그대로입니다(15125fc는 설치된 적 없음).
++ChatGPT T06 통합본 `a833732`는 원격에 없어 보지 못했습니다. 하위 호환 확인은 `t05-merge`(7ad6ceb)의 `collector.py` 기준입니다.
++
++### 9.1 최종 검토에서 고친 것
++
++1. **약탈 문구 우선 거부**: 툴팁 어디든 "약탈"이 있으면 지구로 인정하지 않습니다. 시야 안은 `"tip":[x,y,"parse_fail","pillaged"]`, 안개 칸은 무기록입니다. 15125fc는 "캠퍼스 (약탈됨)" 한 줄만 막았고, 지구 이름과 약탈 표시가 다른 줄에 있으면 완공으로 오인할 수 있었습니다.
++2. **work 중복 기준 통일**: 15125fc까지 안개 칸 work는 턴당 1회였지만, 시야 안 work는 커서가 떠났다 돌아오면 같은 줄을 다시 냈습니다. 이제 둘 다 **턴마다, 배열 6칸 전체가 같으면 1회**입니다.
++
++### 9.2 work 줄 형식 (확정)
++
++```
++VIC666C03|{"turn":T,"work":[owner,x,y,name,science,status]}
++```
++
++| 칸 | 타입 | null | 뜻 |
++|---|---|---|---|
++| turn | int | 불가 | 게임 턴 |
++| owner | int ≥ 0 | 불가 | 소유 플레이어 ID. 시야 안은 칸 소유자, 안개 칸은 툴팁의 문명 이름을 **접촉한** 상대와 대조해 얻은 ID. 나 자신, 야만인, 자유 도시는 나오지 않음 |
++| x, y | int | 불가 | 커서 칸 좌표 |
++| name | string | 불가 | 화면 표기 그대로의 지구·불가사의 이름. "(건설 중)"은 뗌 |
++| science | number | 가능 | 툴팁의 과학 수치. `0`은 "0 과학"이 표시됨, `null`은 과학 줄 없음 또는 과학 줄 2개 이상(판단 보류) |
++| status | string | 불가 | 아래 6종 |
++
++배열 길이는 항상 6입니다. `t05-merge` 수집기는 길이가 6이 아니면 형식 오류로 처리합니다.
++
++| status | 시야 | 공사 | 예시 | science 사용 권장 |
++|---|---|---|---|---|
++| `site` | 시야 안 | 공사 중 | `{"turn":17,"work":[7,15,25,"캠퍼스",1,"site"]}` (실기) | 예 |
++| `fog_tooltip` | 탐험한 안개 | 공사 중 | `{"turn":16,"work":[7,15,25,"캠퍼스",1,"fog_tooltip"]}` (실기) | 예 (관측 턴 기준 감쇠) |
++| `site_complete` | 시야 안 | 완공 | `{"turn":19,"work":[7,15,25,"캠퍼스",2,"site_complete"]}` (모의) | 예, 뜻은 9.5절 |
++| `fog_complete` | 탐험한 안개 | 완공 | `{"turn":19,"work":[7,15,25,"캠퍼스",2,"fog_complete"]}` (모의) | 예, 뜻은 9.5절 |
++| `conflict` | 시야 안 | 둘 다 | `{"turn":17,"work":[7,15,25,"캠퍼스",1,"conflict"]}` | 아니오 |
++| `tooltip-only` | 시야 안 | 둘 다 | `{"turn":17,"work":[7,15,25,"캠퍼스",1,"tooltip-only"]}` | 아니오 |
++
++- **`conflict`**: 툴팁이 칸 데이터(이름, 완공 여부)와는 맞았지만 같은 칸의 `sites` 행과 이름이나 완공 여부가 다른 경우입니다. 수락 전에 칸 데이터 대조를 하므로 실제로는 거의 나오지 않습니다.
++- **`tooltip-only`**: 툴팁은 수락됐지만 그 칸에 `sites` 행이 없는 경우입니다(도시 없음, 완공 여부를 읽지 못함, 게임상 약탈 상태 등).
++- **`sites`(VIC666S)**: 시야 안만 담고 `[owner,x,y,kind,name,complete]` 형식입니다. kind는 `"district"`·`"wonder"`, complete는 bool입니다. 시야를 벗어나면 행이 빠집니다(설계대로).
++- **`hint`(VIC666S)**: C03 뜻 그대로 "커서 아래, 시야 안, 상대의 **공사 중** 지구"입니다(`[문명, 도시, 이름]`). 완공과 안개는 늘 `null`이고, 커서를 떼면 `null`로 돌아갑니다.
++
++### 9.3 관련 tip 줄 (진단용, 턴마다 칸·단계·세부 조합당 1회)
++
++| tip 단계 | 세부 | 뜻 |
++|---|---|---|
++| `matched` / `fog_matched` | "" | 1초 이상 유지되어 수락(work 줄이 함께 나옴) |
++| `fog_stale` | "" | 안개 칸 문구가 직전 다른 칸의 문구와 같음(이전 칸 문구 잔류), work 없음 |
++| `fog_owner_unknown` | "" | 툴팁 문명이 접촉하지 않았거나 이름이 겹침, work 없음 |
++| `plot_mismatch` | `label`·`none`·`complete` | 시야 안 칸 데이터와 툴팁의 이름이나 완공 여부가 다름 |
++| `parse_fail` | `work`·`owner`·`label`·`multi`·`pillaged` | 해석 실패. `multi`는 지구·불가사의 이름 2개, `pillaged`는 약탈 문구 |
++| `not_foreign` | `own`·`none`·`excluded` | 내 칸, 주인 없는 칸, 야만인·자유 도시 칸. 지구 문구가 있을 때만 기록 |
++| `owner_mismatch` | `nocity`·`city_owner`·`city_name`·`civ_name` | 시야 안 소유 정보 불일치 |
++| `no_work`, `text_empty`, `missing`, `dwell_short` | | 기존과 같음 |
++
++### 9.4 상태 전환과 중복 방지
++
++공통 규칙:
++- work는 커서를 1초 이상 올려 수락될 때만 나옵니다. 커서를 올리지 않으면 아무 줄도 나오지 않습니다.
++- work는 턴마다 배열 전체가 같으면 1회입니다. 차례 시작(`LocalPlayerTurnBegin`)과 불러오기(`LoadScreenClose`) 때 초기화되므로, **같은 턴에 세이브를 다시 불러오면 같은 줄이 다시 나올 수 있습니다.** 수집기에서 `(turn, work 배열)`로 한 번 더 중복을 걸러 주세요.
++
++| 상황 | 출력 | 비고 |
++|---|---|---|
++| 안개 공사 중 → 시야 공사 중 | `fog_tooltip` → `site` | status가 달라 둘 다 나옴 |
++| 시야 공사 중 → 시야 완공 | `site` → `site_complete` | sites의 complete가 false에서 true로 바뀜 |
++| 안개 공사 중 → 안개 완공 | `fog_tooltip` → `fog_complete` | |
++| 시야 완공 → 안개 완공 | `site_complete` → `fog_complete` | |
++| 완공 후 시야 상실 → 재관측 | 안개에서 커서를 올리면 `fog_complete`, 시야 안이면 `site_complete` | 턴마다 1회. sites 행은 시야를 벗어나면 빠짐 |
++| 같은 턴 같은 칸 반복 관측 | work 1회, matched·fog_matched 1회 | 모의 시험으로 확인 |
++| 같은 턴 과학 수치 변경 | 새 work 1줄(과학 값만 다름) | 모의: `1` → `3` → `0` → `null` |
++| 이전 칸 툴팁 문구 잔류 | 안개: `fog_stale`, work 없음. 시야: 이름·완공 여부가 칸 데이터와 다르면 `plot_mismatch` | 남는 위험: 같은 도시의 같은 이름·같은 완공 상태 지구가 두 칸이면(예: 여러 개 지을 수 있는 지구) 시야 안 잔류를 못 거름. 캠퍼스는 도시당 1개라 해당 없음 |
++| 소유자 변경, 도시 점령 | owner가 다른 새 work 줄 | 안개 칸은 툴팁 이름으로 판단. 내가 점령하면 `not_foreign own`, 미접촉 문명이 점령하면 `fog_owner_unknown`. 모의 시험으로 확인 |
++| 약탈된 지구 | 시야: `parse_fail pillaged`, 안개: 무기록, sites: 제외 | 한국어 약탈 문구는 실기에서 확인하지 못함 |
++| 미접촉 문명의 지구 | 안개: `fog_owner_unknown`. 시야: 기록됨 | 시야 안 툴팁과 국경에는 이름이 공개되므로 C03부터 sites·lands에 들어감(실기 15턴 스코틀랜드 lands). 접촉 여부는 contacts로 판단해 주세요 |
++| 미탐험 칸 | 아무 줄도 없음 | 게임이 툴팁을 띄우지 않음 |
++
++### 9.5 과학 수치 검토
++
++- **0과 null**: "0 과학"이 표시되면 `0`, 과학 줄이 없거나 2개 이상이면 `null`입니다. 둘 다 모의 시험으로 확인했습니다. 소수는 그대로 숫자로 나옵니다(예: `1.5`).
++- **공사 중 수치와 완공 수치의 뜻**
++  - 공사 중: 사용자 스크린샷에서 아레티움의 공사 중 캠퍼스 툴팁이 "3 과학"을 보였고, 사용자는 인접 보너스 3 자리에 지었다고 적었습니다. 공사 중 수치는 **예상 인접 보너스**와 맞습니다.
++  - 완공: 이 환경에는 게임 원본 파일이 없어 완공 지구 툴팁에 어떤 값이 표시되는지(인접 보너스만인지, 정책 등의 보정이 포함되는지) 확인하지 못했습니다.
++  - 권장: 두 값을 같은 뜻으로 보지 말고, 공사 중 수치는 "예상", 완공 수치는 "표시 산출량"으로 나눠 저장해 주세요.
++- **여러 산출량이 함께 표시될 때**
++  - 과학 수치로 읽는 줄은 "숫자 + (아이콘) + 과학"으로 끝나는 줄, 또는 "과학: 숫자" 줄뿐입니다.
++  - "2 과학 1 문화"처럼 한 줄에 다른 산출량이 섞이면 `null`입니다(모의 확인). "대과학자 점수" 같은 줄은 과학 수치로 읽지 않습니다.
++  - 과학 줄이 두 개면 `null`입니다.
++  - 남는 위험: 지구가 아닌 다른 출처(예: 칸 자체 산출)의 과학 줄이 하나만 있으면 지구 수치로 읽힙니다. 실기 툴팁에서 아직 본 적은 없습니다.
++- **내 지구와 상대 지구**: 내 칸은 `not_foreign own`으로 끝나고 work와 과학 수치를 내지 않습니다. 야만인과 자유 도시는 `excluded`, 도시국가는 상대로 취급합니다.
++
++### 9.6 지구와 불가사의 구분 (제안, 형식 변경 없음)
++
++- **현재 상태**
++  - 시야 안 관측은 같은 좌표의 `sites` 행 kind(`"district"`·`"wonder"`)로 구분할 수 있습니다.
++  - 안개 관측(`fog_tooltip`, `fog_complete`)은 이름만 있어 구분 근거가 없습니다. Python 쪽 한국어 이름표로 맞추는 방식은 언어와 모드에 따라 깨지므로 안정적이지 않습니다.
++  - 참고로 t05-merge의 `snapshot_events`는 `[owner,x,y,"district",name,False]`만 찾으므로 불가사의 `site`는 지금 science가 None이 됩니다. 불가사의는 과학 수치가 없어 영향은 작습니다.
++- **제안: 배열은 그대로 두고 같은 객체에 키를 추가**
++  ```
++  VIC666C03|{"turn":16,"work":[7,15,25,"캠퍼스",1,"fog_tooltip"],"work_kind":"district"}
++  ```
++  - Lua는 이미 이름을 GameInfo의 Districts·Buildings에서 찾으므로 출처를 그대로 넣을 수 있습니다.
++  - t05-merge 수집기는 `work` 배열 모양만 검사하고, 같은 객체의 다른 키(중복 키 제외)는 받아들입니다. 하위 호환입니다.
++  - 배열 끝에 7번째 칸을 붙이는 방식은 `len(work) != 6` 검사에 걸리므로 쓰지 않습니다.
++  - 필요하면 `"work_city":"스털링"`도 같은 방식으로 넣을 수 있습니다(지금은 도시 이름이 hint에만 있음).
++- **이번 버전에는 넣지 않았습니다.** 채택하면 C06.2로 진행하겠습니다.
++
++### 9.7 내 도시·지구 수집 경로 (제안만, 구현하지 않음)
++
++- **유지할 것**: 툴팁 경로(`not_foreign own`)는 그대로 둡니다.
++- **제안하는 경로**
++  - 내 칸은 게임이 플레이어에게 전부 보여 주는 정보입니다. 툴팁 글자를 해석할 필요 없이, 차례 시작과 지구 추가 이벤트 때 `Players[me]:GetCities()`와 각 도시의 `GetDistricts()`에서 직접 읽는 편이 정확합니다.
++  - 출력은 상대 관측과 섞이지 않게 별도 줄로 냅니다. 예: `VIC666C03|{"turn":T,"own":[city,x,y,kind,name,complete,science]}`
++  - 수집기에서는 별도 테이블에 저장합니다.
++- **결정할 것**: 사용자 확인 후 범위(도시 산출량, 인구, 건물 포함 여부)를 정해야 합니다.
++
++### 9.8 검증 (이 환경, Lua 5.1.5, Python 3)
++
++| 시험 | 결과 |
++|---|---|
++| `lua5.1 check_c03.lua` | `C03 OK (C04·C05·C06 checks included, 100 C03 lines)` |
++| 추가한 검사 (turn 8~9) | 같은 턴 반복 관측 1회, 과학 1→3→0→null, 완공 여부 불일치, 시야 약탈(별도 줄 형식), 불가사의 공사 중·완공(시야)·완공(안개), 안개 약탈 무기록, 안개 소유자 변경, 과학 줄 2개 → null, 혼합 산출량 줄 → null, 다음 턴 재출력 1회 |
++| 안개 칸 비공개 데이터 접근 | 안개 칸에서 `Map.GetPlot` 0회, `Cities.GetPlotPurchaseCity` 0회(검사 카운터) |
++| 이전 버전 대조 | C06(1163dba)은 첫 완공 검사(318행)에서, C06.1 중간본(15125fc)은 시야 반복 관측 중복 검사(379행)에서 실패 |
++| `check_t031_mock.py`, `check_t032_mock.py` | 통과 |
++| `python -m unittest` | 통과 |
++| 수집기 수용 | 모의 C03 줄 100개를 PR #8 `collector.py`와 t05-merge `collector.py` 모두 형식 오류 0건으로 받음 |
++
++### 9.9 실기에서 확인하지 못한 항목
++
++1. 완공 지구 툴팁의 실제 글자: 이름 한 줄인지, 과학 줄 형식. 다르면 `no_work`가 나옵니다.
++2. 한국어 약탈 문구, 불가사의 툴팁 문구.
++3. 완공 후 과학 수치의 뜻(9.5절).
++4. `fog_stale` 실기(마우스 고정, 키보드 스크롤).
++5. 소유자 변경과 도시 점령, 같은 턴 다시 불러오기에서의 중복.
++6. 야만인 주둔지(`camp`).
++
++### 9.10 T06.1 통합 요청 요약 (ChatGPT)
++
++- status 6종을 받습니다. science는 `site`·`fog_tooltip`(공사 중, 예상)과 `site_complete`·`fog_complete`(완공, 표시 산출량)로 나눠 쓰고, `conflict`·`tooltip-only`에서는 쓰지 않습니다.
++- 현재 `snapshot_events`는 `status=="site"`이면서 sites에 `False`로 있을 때만 science를 넘깁니다. `site_complete`는 sites의 `True` 행과 대조하고, 안개 두 종은 sites 대조 없이 관측 턴과 함께 넘겨 주세요.
++- 수집기에서 `(turn, work 배열)`로 중복을 걸러 주세요(같은 턴 다시 불러오기 대비).
++- tip 번역에 `parse_fail multi·pillaged`, `plot_mismatch complete`를 추가해 주세요.
++- `launcher.py`에는 9.11절 해시로 `LEGACY["C06"]`을 넣고, C06.1 해시를 새 기준으로 씁니다.
++
++### 9.11 제출 정보
++
++- 수정 파일: `mod/VIC666Scout/UI/VIC666Scout.lua`, `check_c03.lua`, `docs/submissions/C06.md`. collector.py, launcher.py, 평가 엔진은 건드리지 않았고, 로그·DB·세이브·게임 원본은 올리지 않았습니다.
++- 최종 C06.1 `VIC666Scout.lua` SHA-256: `03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8`
++- modinfo `b72aa8a3…1d6e`, xml `454326c6…4a2b`는 바뀌지 않았습니다.
++- C06 → C06.1 업데이트용:
++  `LEGACY["C06"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7')`
++- 사용자 PC는 C05 상태이므로, C05와 C05.1 항목(T06 요청, 8.5절)도 그대로 필요합니다.
+diff --git a/docs/submissions/G06.1.md b/docs/submissions/G06.1.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa8d531f8f6b27ce54b1c9814258a8de2c514da6
+--- /dev/null
++++ b/docs/submissions/G06.1.md
+@@ -0,0 +1,373 @@
++# G06.1 · 완공 지구·불가사의 관측 가중치 및 상태 전환 설계
++
++- **과제 ID**: `G06.1` (기존 `G06` 후속)
++- **담당**: Gemini (전략 분석·평가 모델)
++- **기준 자료**: `t05-merge` (`7ad6ceb`), Claude `C06` (`1163dba`) · `C06.1` (`15125fc`, `docs/submissions/C06.md` 8절), 실기 테스트 로그(`Lua.log` 14~24턴, `turns.db` 구간 `4b8e81804c7540918f628bde165d6a2d`), 과제 지시서 내 기존 `G06` 명세(`r_direct=1.00`, `r_fog_init=0.85`, 턴당 `-0.10`, 하한 `0.20`, 안개 단일 가중치 상한 `±8.50`, 안개 단독 영구 제외 금지)
++- **작업 범위**: 설계 보고서 및 Python 참고 구현·단위 테스트 명세 제출(Claude Lua 및 ChatGPT 통합 소스 미수정)
++
++---
++
++## 1. 결과물
++
++### 1-1. 건설 중(`under_construction`) vs 완공(`complete`) 전략적 차이 및 가중치 표
++
++정복 승리(황제·불멸자·신, 빠름·온라인) 관점에서 두 상태의 본질적 차이는 다음과 같습니다.
++- **건설 중 (`under_construction`)**: 상대 도시의 **생산력이 현재 해당 타일에 구속**되어 있어 병력 생산 공백(러시 기회)이 발생하며, 해당 지구의 산출·방어 효과는 아직 발동하지 않은 상태입니다.
++- **완공 (`complete`)**: 생산력 구속이 종료되어 상대가 병력 생산을 재개할 수 있는 동시에, 해당 지구의 **산출량·위인 점수·방어력이 매 턴 실제로 누적**되며, 정복 시 **점령·약탈 대상 자산**으로 전환됩니다.
++
++#### (A) 최초 지원 후보 (Core · G01~G06 기존 구현 대상)
++
++| 대상 (`target_name`) | 상태 (`construction_status`) | `archer` (궁수) | `settler` (개척자) | `writing` (문자) | 동일 불가사의 (예: `pyramids`) | 전략적 근거 (설계 가정) |
++| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
++| **캠퍼스 (`CAMPUS`)** | 건설 중 (`under_construction`) | `+4.0` | `0.0` | `+3.0 + w_sci` | `0.0` | 상대 생산력 내정 투입 → 초반 러시 기회(`+4.0`), 과학 추격 필요(`+3.0`, 기존 G04/G05 호환) |
++| **캠퍼스 (`CAMPUS`)** | 완공 (`complete`) | `+2.0` | `+1.5` | `+4.5 + w_sci` | `0.0` | 병력 재개 가능성으로 러시 가산 축소(`+2.0`, 약탈·점령 가치 잔존), 매 턴 과학·위인 누적 대응(`+4.5`), 장기 기반 확장(`+1.5`) |
++| **주둔지 (`ENCAMPMENT`)** | 건설 중 (`under_construction`) | `-6.0` | `+8.0` | `0.0` | `0.0` | 방어선 형성 예고 → 초반 궁수 돌파 비효율(`-6.0`), 우회 확장(`+8.0`, 기존 G01 호환) |
++| **주둔지 (`ENCAMPMENT`)** | 완공 (`complete`) | `-9.0` | `+9.0` | `0.0` | `0.0` | 주둔지 방어 포격 및 위대한 장군 점수 누적 현실화 → 궁수 단독 돌파 억제 강화(`-9.0`), 우회 확장 강화(`+9.0`) |
++| **불가사의 (`WONDER`)** | 건설 중 (`under_construction`) | `+6.0` | `0.0` | `0.0` | `-66.0` (직접) / `-8.50` 상한(안개) | 대규모 생산력 구속 → 점령·공세 기회(`+6.0`), 동일 불가사의 경합 위험(`-66.0`, 기존 G01 호환) |
++| **불가사의 (`WONDER`)** | 완공 (`complete`) | `+3.0` (위치 확인 시) | `0.0` | `0.0` | `A_feas=0` (직접/공개) / `-8.50` (안개 단독) | 생산력 구속 종료, 완공 불가사의 점령 가치(`+3.0`), 선점 불가 처리(아래 1-5절 상세) |
++
++#### (B) 확장 제안 후보 (Extension · 현재 `c03_adapter.py` 미구현, 향후 연동용 실험 가중치)
++
++| 대상 (`target_name`) | 건설 중 (`under_construction`) | 완공 (`complete`) | 전략적 근거 (설계 가정) |
++| :--- | :--- | :--- | :--- |
++| **성지 (`HOLY_SITE`)** | `archer +3.0`, `settler +1.0` | `archer +1.5`, `settler +1.5` | 건설 중 신앙 투자로 병력 공백; 완공 후 종교·황금기 기념비 신앙 구매 대응 |
++| **극장가 (`THEATER_SQUARE`)** | `archer +3.5` | `archer +2.0`, `settler +1.0` | 군사 외 내정 투자 포착; 완공 후 문화·정책 가속 대응 및 점령 가치 |
++| **상업 중심지 (`COMMERCIAL_HUB`)** | `archer +3.0`, `settler +1.5` | `archer +2.5`, `settler +2.0` | 완공 시 금 약탈 효율이 높고 상대 유닛 유지비 여력 증가 |
++| **항만 (`HARBOR`)** | `archer +2.0`, `settler +1.5` | `archer +1.5`, `settler +2.0` | 해상·경제 투자; 내륙 정복 축에서 직접 위협도는 중간, 경제 기반 확장 대응 |
++| **산업구역 (`INDUSTRIAL_ZONE`)** | `archer +3.5`, `writing +1.5` | `archer -2.0`, `writing +2.5`, `settler +2.0` | 건설 중은 생산력 공백 기회이나, 완공 시 상대 물량·성벽 가속으로 단순 궁수 러시 불리(`-2.0`) 및 기술·기반 추격 |
++| **정부청사 (`GOVERNMENT_PLAZA`)** | `archer +4.5`, `settler +2.0` | `archer -1.5`, `settler +3.0` | 건설 중은 핵심 투자 공백; 완공 시 충성도(+8)·총독 타이틀·전쟁군주의 옥좌/조상의 전당 스노우볼 위험으로 확장·대응 필요 |
++
++> [!NOTE]
++> 위 표의 모든 수치는 **실험용 설계 가정**입니다. `CAMPUS`·`ENCAMPMENT`·`WONDER`의 건설 중 가중치는 기존 `G01`~`G05`와 100% 동일하게 유지하여 하위 호환성을 보장합니다.
++
++---
++
++### 1-2. 상태별 신뢰도 및 감쇠 설계 (속성 분리 분석)
++
++#### 속성별 감쇠 속도 분리 타당성 분석
++완공 사실, 소유자, 현재 산출량, 약탈 여부는 게임 내 변동 주기가 전혀 다르므로 **동일한 `-0.10/턴` 감쇠를 일괄 적용하는 것은 부적절**합니다.
++
++| 정보 속성 | 게임 내 변동성 | 권장 감쇠 규칙 | 근거 |
++| :--- | :--- | :--- | :--- |
++| **완공 사실 (`completion_fact`)** | 매우 낮음 (도시 파괴 등 극히 예외적 상황 외 영구 존속) | 직접 시야 기반: `max(0.50, 1.00 - 0.03 * dt)`<br>안개 단독 기반: `max(0.40, 0.85 - 0.03 * dt)`<br>공개 알림: `1.00` (감쇠 없음) | 8턴 만에 `0.20`으로 급락하면 이미 완공된 캠퍼스·주둔지의 존재를 과소평가함 |
++| **소유자 (`owner_id`)** | 낮음 (전쟁 점령·충성도 반란 시에만 변경) | 완공 사실과 동일(`-0.03/턴`, 하한 `0.50`/`0.40`), 외교/점령 관측 시 즉시 교체 | 평시 안정적이나 시야 밖 점령 가능성을 반영해 완만 감쇠 |
++| **현재 산출량 (`yield_value`, 과학 등)** | 중간~높음 (인접 타일 개발, 정책, 건물, 약탈로 변동) | 직접 시야 기반: `max(0.20, 1.00 - 0.10 * dt_sci)`<br>안개 툴팁 기반: `max(0.20, 0.85 - 0.10 * dt_sci)` | 기존 G06 표준 감쇠율(`-0.10/턴`, 하한 `0.20`) 유지 |
++| **약탈 여부 (`pillaged_state`)** | 매우 높음 (1~수 턴 내 약탈·수리 전환) | 직접 시야 기반: `max(0.20, 1.00 - 0.15 * dt)` *(현재 C06.1 Lua는 약탈 미수집, 확장 명세)* | 시야 밖 수리 완료 시점이 불확실하므로 가장 빠르게 감쇠 |
++
++#### 6개 상태별 독립 신뢰도 산식 (`dt = max(0, current_turn - last_seen_turn)`)
++
++| # | 상태 (`source_type` / `construction_status`) | 사실 신뢰도 `r_fact` | 산출량 신뢰도 `r_yield` | 비고 |
++| :-: | :--- | :--- | :--- | :--- |
++| 1 | **직접 시야 건설 중** (`direct_vision` / `under_construction`) | `1.00` (`dt=0`) | `1.00` (`dt_sci=0`) | `status="site"` |
++| 2 | **안개 툴팁 건설 중** (`fog_tooltip` / `under_construction`) | `max(0.20, 0.85 - 0.10 * dt)` | `max(0.20, 0.85 - 0.10 * dt_sci)` | `status="fog_tooltip"`, 안개 상한 `±8.50` |
++| 3 | **직접 시야 완공** (`direct_vision` / `complete`) | `1.00` (`dt=0`) | `1.00` (`dt_sci=0`) | `status="site_complete"` |
++| 4 | **안개 툴팁 완공** (`fog_complete` / `complete`) | `max(0.40, 0.85 - 0.03 * dt)` *(직접 완공 이력 시 `max(r_direct, r_fog)`)* | `max(0.20, 0.85 - 0.10 * dt_sci)` | `status="fog_complete"`, 안개 단독 시 상한 `±8.50` |
++| 5 | **과거 건설 중 관측** (`stale_memory` / `under_construction`) | `max(0.20, r_init - 0.10 * dt)` | `max(0.20, r_sci_init - 0.10 * dt_sci)` | 완공 여부 미상 → 빠른 감쇠 유지 |
++| 6 | **과거 완공 관측** (`stale_memory` / `complete`) | `max(floor, r_init - 0.03 * dt)` (`direct`: `1.00/0.50`, `fog`: `0.85/0.40`) | `max(0.20, r_sci_init - 0.10 * dt_sci)` | 완공 지속성과 산출량 변동성 분리 |
++
++- **가중치 결합 산식**:
++  - 건설 중: `DeltaV_site(c) = cap_if_fog( round((w_base_uc(c) + w_sci(c)) * r_fact, 2) )`
++  - 완공: `DeltaV_site(c) = cap_if_fog( round(w_base_complete(c) * r_fact + w_sci(c) * r_yield, 2) )`
++
++---
++
++### 1-3. 관측 상태 전환, 중복 방지 및 턴 필드 관리
++
++#### 관측 중복 제거 키 (Deduplication Key)
++기존 `G04`/`G05`의 `fact_key = "district:{district}:{status}"`는 `under_construction`과 `complete`가 서로 다른 키가 되어 **건설 중 → 완공 전환 시 중복 가산**이 발생할 수 있습니다.  
++`G06.1`에서는 **상태와 소유자를 키에서 분리**하고 물리적 타일 슬롯을 고유 키로 사용합니다.
++
++```text
++slot_key = (x, y, target_kind, normalized_target_name)
++예: (15, 25, "district", "CAMPUS")
++```
++
++- `owner_id`는 레코드 내부 필드로 관리하며, 동일 `slot_key`에서 소유자가 바뀌면 이전 소유자 레코드를 `archived`로 이동해 **단일 타일 중복 가산을 원천 차단**합니다.
++- `public_notice` 불가사의 완공 알림처럼 좌표가 없는 경우(`x=None, y=None`)에는 기존 동일 불가사의 `slot_key`가 있으면 그 레코드에 병합하고, 없으면 `(None, None, "wonder", target_name)`으로 생성합니다.
++
++#### 10가지 상태 전환표
++
++| # | 전환 시나리오 | 처리 규칙 | 중복 가산 방지 |
++| :-: | :--- | :--- | :--- |
++| 1 | **건설 중 → 완공** | 동일 `slot_key` 레코드의 `construction_status`를 `"complete"`로 교체 | 기존 건설 중 가중치 완전 대체 |
++| 2 | **안개 → 직접 시야** | `source_type="direct_vision"`, `origin_reliability="direct_vision"`, `last_direct_turn=T`, `r: 0.85 → 1.00` 승격 | 동일 `slot_key` 덮어쓰기 |
++| 3 | **직접 시야 → 안개** | **동일 턴(`T == last_direct_turn`)**: `origin_reliability` 및 `science_source`를 `"direct_vision"`에서 `"fog"`로 하향 금지.<br>**이후 턴(`T > last_direct_turn`)**: `last_seen_turn=T`, `source_type="fog_*"` 갱신하되 `completion_confirmed_direct_or_notice=True`면 `r_fact = max(r_direct_stale, r_fog)` 유지 | 동일 턴 신뢰도 역전 및 중복 방지 |
++| 4 | **직접 시야 → 과거 기억** | 시야 이탈(`mark_vision_lost` 또는 `current_turn > last_seen_turn`) 시 `source_type="stale_memory"`, `last_seen_turn` 고정 | 새 레코드 생성 금지 |
++| 5 | **과거 기억 → 안개 재확인** | `source_type="fog_tooltip"` 또는 `"fog_complete"`, `last_seen_turn=T` 갱신, `r`을 `0.85`로 회복 | 기존 레코드 갱신(1회 반영) |
++| 6 | **완공 → 약탈** | 직접 시야에서 약탈 확인 시 `construction_status="pillaged"`, `w_sci=0.0`, 위협 가중 감면 *(C06.1 미수집, 확장 명세)* | 상태 교체 |
++| 7 | **소유자 변경** | `ev.owner_id != prev.owner_id` → 이전 레코드 `archived` 이동 후 새 소유자로 재생성. `owner_id == 0`(내 문명 점령)이면 활성 위협 레코드에서 즉시 제거 | 구·신 소유자 동시 집계 차단 |
++| 8 | **동일 턴 반복 관측** | 동일 `slot_key`·동일 턴·동일 상태·동등 이하 출처 우선순위 → 멱등 처리(`duplicate_count += 1`), 점수 변동 0 | 10회 입력에도 정확히 1회 반영 |
++| 9 | **과거 로그 역순 유입** | `ev.observed_turn < prev.last_seen_turn` → 상태·신뢰도·산출량 갱신 무시, `first_seen_turn = min(...)`만 보수적 보정, `conflicts`에 로그 기록 | 과거 데이터로 최신 상태 오염 방지 |
++| 10 | **현재·과거 관측 충돌** | 동일 소유자·대상에서 `complete → under_construction` 역행은 게임 규칙상 불가(단조성 위반) → 무시 후 `conflicts`·`uncertainties` 기록. 동일 턴 충돌 시 출처 우선순위(`public_notice(4) > direct_vision(3) > fog(2) > stale_memory(1)`) 적용 | 낮은 신뢰도 충돌 로그 차단 |
++
++#### 4개 턴 필드 + 최초 완공 확인 턴 관리 규칙
++
++| 필드 | 의미 | 갱신 규칙 |
++| :--- | :--- | :--- |
++| `first_seen_turn` | 해당 소유자·슬롯을 최초 관측한 턴 | 최초 생성 시 기록, 역순 로그 시에만 `min()` 보정 |
++| `last_seen_turn` | 유효 관측이 가장 최근에 확인된 턴 | `ev.observed_turn >= last_seen_turn`인 유효 갱신 시 업데이트 (`dt` 계산 기준) |
++| `observed_turn` | 개별 유입 이벤트(`work`/`sites`)의 발생 턴 | 최근 수용 이벤트의 `ev.observed_turn` 저장 |
++| `completed_turn` | **실제 완공 턴 (확정된 경우만)** | **(a)** `public_notice` 완공 알림 수신 턴 `T`, 또는 **(b)** `T-1`턴에 직접 시야 건설 중(`last_direct_uc_turn == T-1`)이고 `T`턴에 직접 시야 완공 확인 시 `T`. 그 외에는 **`None` 유지** |
++| `completed_seen_turn` | **최초 완공 확인 턴** | 상태가 `"complete"`로 처음 관측된 턴(안개/직접 무관). 실제 완공 턴을 모르는 사례 B에서도 `completed_turn=None`, `completed_seen_turn=19`로 명확히 구분 |
++
++---
++
++### 1-4. 캠퍼스 과학 수치(`work_science`) 적용 설계
++
++#### 건설 중 인접 보너스 vs 완공 후 산출량 의미 비교
++- **건설 중**: 툴팁의 과학 수치(예: `1`)는 완공 시 획득 예정인 **인접 보너스**이며 현재 턴에는 산출되지 않습니다.
++- **완공 후**: 툴팁의 과학 수치는 **현재 매 턴 실제로 생산 중인 타일 산출량**을 의미합니다.
++- **비공개 정보 추정 금지**: 공개되지 않은 정책 카드(자연철학 등), 건물(도서관/대학), 전문가 수, 상대 총 과학 생산량은 절대 추정하지 않으며, 오직 툴팁에 직접 표시된 `work_science`만 사용합니다.
++
++#### `science_weight(science, construction_status)` 산식 (`writing` 후보 가산, 설계 가정)
++- 건설 중: `0.0` (`None`) / `min(4.5, float(max(0, s)))` (기존 G04/G05의 `s=1 → +1.0`과 완전 일치)
++- 완공: `0.0` (`None`) / `min(5.5, round(0.5 + 1.0 * max(0, s), 2))` (완공 자체의 위대한 과학자 점수 +1 및 도서관 해금 기반 `+0.5` 반영)
++
++| 관측 과학 수치 (`work_science`) | 건설 중 `w_sci` | 완공 `w_sci` | 완공 직접 시야 `writing` 총 보정 (`4.5 + w_sci`) | 완공 안개 툴팁 `writing` 총 보정 (`r=0.85`, 상한 `8.50`) | 비고 |
++| :---: | :---: | :---: | :---: | :---: | :--- |
++| **`null`** | `+0.00` | `+0.00` | `+4.50` | `+3.83` (`3.82` 반올림) | 미관측 → 추가 가산 0, `uncertainties` 기록 |
++| **`0`** | `+0.00` | `+0.50` | `+5.00` | `+4.25` | 0인접 완공 캠퍼스(위인 점수·건물 기반 반영) |
++| **`1`** | `+1.00` | `+1.50` | `+6.00` | `+5.10` | **실기 스털링 캠퍼스 사례** |
++| **`3`** | `+3.00` | `+3.50` | `+8.00` | `+6.80` | 중상위 인접 보너스 |
++| **`5 이상`** | `+4.50` (상한) | `+5.50` (상한) | `+10.00` | `+8.50` (안개 상한 도달) | 과도한 단일 타일 쏠림 방지 |
++
++---
++
++### 1-5. 불가사의 처리 규칙 (가중치 및 `A_feas=0` 구분)
++
++| 상황 | 출처 (`source_type`) | `archer` 보정 | 동일 불가사의 보정 | `A_feas` | 근거 |
++| :--- | :--- | :---: | :---: | :---: | :--- |
++| **상대 불가사의 건설 중 (직접)** | `direct_vision` | `+6.00` | `-66.00` | `1` | 경합 리스크 크나 아직 미완공(G01 동일) |
++| **상대 불가사의 건설 중 (안개)** | `fog_tooltip` | `+5.10` | `-8.50` (안개 상한) | `1` | 안개 단일 가중치 상한 `±8.50` 준수 + 경합 경고 |
++| **상대 불가사의 완공 (직접 시야)** | `direct_vision` (`site_complete`) | `+3.00` | `0.00` (제외) | **`0`** | 직접 시야로 완공 확정 → 세계 유일 불가사의 건설 불가 |
++| **시스템 공개 완공 알림** | `public_notice` | `+3.00` (위치 기확인 시) / `0.00` (위치 미상) | `0.00` (제외) | **`0`** | 게임 공식 알림으로 영구 확정 (`r=1.00`, 감쇠 없음) |
++| **안개 툴팁 단독 완공 확인** | `fog_complete` | `+2.55` | **`-8.50`** (안개 상한) | **`1` 유지** | **G06 원칙: 안개 관측 단독으로 후보 영구 제외 금지** (`fog_stale`/오탐 방지), 공개 알림·직접 시야 확인 전까지 제외 보류 |
++| **내가 같은 불가사를 건설 중** | `P_acc > 0` 반영 | 위와 동일 | 위와 동일 | 직접/공개 완공 시 **`0`** | 내 누적 생산력(`P_acc`)은 `T_eff` 단축으로 자연 반영되며, 상대 완공 확정 시 즉시 `A_feas=0`으로 전환 권고 |
++
++---
++
++### 1-6. 이번 실기 데이터 기반 Python 계산 사례 (사례 A ~ E)
++
++#### 실기 사실과 설계 가정값 구분
++- **실기 관측 사실 (`Lua.log` 14~24턴, `4b8e81804c7540918f628bde165d6a2d`)**:
++  - 16턴 스코틀랜드 공식 접촉 + 안개 속 스털링 캠퍼스 `(15, 25)` 건설 중 과학 `1` (`fog_tooltip`)
++  - 17턴 직접 시야 건설 중 과학 `1` (`site`), 18턴 직접 시야 유지(아레티움 건설, 도시 2개), 19턴 직접 시야 완공(`true`) 후 시야 상실, 24턴까지 캠퍼스 추가 관측 없음
++- **계산용 공통 가정값 (로그 미포함 항목 명시)**:
++  - 속도 `online`(`S_speed=0.50`), 난이도 `emperor`(황제: 군사 `1.05`, 내정 `1.00`, 불가사의 `0.95`)
++  - 수도 생산력 `8.0/턴`, 과학 `4.0/턴`, 누적치 `P_acc=0`, 16턴 스코틀랜드 조우로 `문자` 유레카(`B=0.40`) 발동 상태 고정
++  - 4개 후보 기본값 (`G01` 기준표):
++    - `피라미드(pyramids)`: `Cost=220, V_base=132, T_eff=14` → 기준 점수 **`8.96`** (1위)
++    - `개척자(settler)`: `Cost=80, V_base=36, T_eff=5` → 기준 점수 **`7.20`** (2위)
++    - `문자(writing)`: `Cost=50, V_base=24, B=0.40, T_eff=4` → 기준 점수 **`6.00`** (3위)
++    - `궁수(archer)`: `Cost=60, V_base=22, T_eff=4` → 기준 점수 **`5.78`** (4위)
++
++#### 사례 A: 16턴 안개 건설 중(과학 1) → 17·18턴 직접 시야 건설 중 → 19턴 직접 시야 완공 → 19턴 시야 상실 → 19턴 안개 완공 재확인 → 24턴까지 무관측
++
++| 시점 및 사건 | `r_fact` / `r_yield` | 피라미드 (`DeltaV` / 점수) | 개척자 (`DeltaV` / 점수) | 문자 (`DeltaV` / 점수) | 궁수 (`DeltaV` / 점수) | 추천 순위 |
++| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
++| **기준 (관측 전)** | `-` | `0.00` / `8.96` | `0.00` / `7.20` | `0.00` / `6.00` | `0.00` / `5.78` | 피라미드 > 개척자 > 문자 > 궁수 |
++| **16턴** 안개 건설 중(과학 1) | `0.85` / `0.85` | `0.00` / `8.96` | `0.00` / `7.20` | `+3.40` / `6.85` | `+3.40` / `6.67` | 피라미드 > 개척자 > 문자 > 궁수 |
++| **17턴** 직접 시야 건설 중(과학 1) | `1.00` / `1.00` | `0.00` / `8.96` | `0.00` / `7.20` | `+4.00` / `7.00` | `+4.00` / `6.83` | 피라미드 > 개척자 > 문자 > 궁수 |
++| **18턴** 직접 시야 유지 | `1.00` / `1.00` | `0.00` / `8.96` | `0.00` / `7.20` | `+4.00` / `7.00` | `+4.00` / `6.83` | 변동 없음 (중복 가산 0) |
++| **19턴** 직접 시야 완공 (`completed_turn=19`) | `1.00` / `1.00` | `0.00` / `8.96` | `+1.50` / `7.50` | `+6.00` / `7.50` | `+2.00` / `6.30` | 피라미드 > 개척자 = 문자(`7.50`) > 궁수 |
++| **19턴** 시야 상실 → 안개 완공 재확인 | `1.00` / `1.00` | `0.00` / `8.96` | `+1.50` / `7.50` | `+6.00` / `7.50` | `+2.00` / `6.30` | **동일 턴 직접 시야 신뢰도 유지(하향·중복 없음)** |
++| **24턴** 추가 관측 없음 (`dt=5`) | `0.85` / `0.50` | `0.00` / `8.96` | `+1.27` / `7.45` | `+4.57` / `7.14` | `+1.70` / `6.22` | 피라미드 > 개척자 > 문자 > 궁수 *(완공 사실은 `0.85` 유지, 과학은 `0.50` 감쇠)* |
++
++#### 사례 B: 16턴 안개 건설 중(과학 1) → 19턴 안개 완공 최초 확인 → 24턴 직접 시야 재확인
++- 18턴 직접 시야 건설 중 기록이 없으므로 **`completed_turn = None`**, **`completed_seen_turn = 19`** 로 유지됩니다(24턴 직접 시야 재확인 후에도 실제 완공 턴은 미상이므로 `completed_turn = None` 유지).
++
++| 시점 및 사건 | `r_fact` / `r_yield` | 개척자 (`DeltaV` / 점수) | 문자 (`DeltaV` / 점수) | 궁수 (`DeltaV` / 점수) | 비고 |
++| :--- | :---: | :---: | :---: | :---: | :--- |
++| **19턴** 안개 완공 최초 확인 (`fog_complete`) | `0.85` / `0.85` | `+1.27` / `7.45` | `+5.10` / `7.28` | `+1.70` / `6.22` | `completed_turn=None`, `completed_seen_turn=19` |
++| **23턴** 무관측 감쇠 (`dt=4`) | `0.73` / `0.45` | `+1.09` / `7.42` | `+3.96` / `6.99` | `+1.46` / `6.16` | 완공 사실 `-0.03/턴`, 과학 `-0.10/턴` 분리 감쇠 |
++| **24턴** 직접 시야 재확인 (`site_complete`) | `1.00` / `1.00` | `+1.50` / `7.50` | `+6.00` / `7.50` | `+2.00` / `6.30` | 신뢰도 `1.00` 승격, `completed_turn=None` 유지 |
++
++#### 사례 C: 동일 캠퍼스를 19턴에 10회 반복 관측 (`fog_complete`)
++- 활성 레코드 수 `1`건 유지, `duplicate_count = 9`.
++- 점수: 피라미드 `8.96`, 개척자 `7.45` (`+1.27`), 문자 `7.28` (`+5.10`), 궁수 `6.22` (`+1.70`) — **1회 관측과 소수점 둘째 자리까지 완전 동일**.
++
++#### 사례 D: 완공 후 과학 수치 변화 (`null`, `0`, `3`, `5`) 및 안개 상한 `8.50` 검증 (19턴 기준)
++
++| 조건 | 출처 | 개척자 (`DeltaV` / 점수) | 문자 (`DeltaV` / 점수) | 궁수 (`DeltaV` / 점수) | 추천 순위 변화 (피라미드 `8.96` 고정) |
++| :--- | :---: | :---: | :---: | :---: | :--- |
++| **과학 = `null`** | 직접 시야 | `+1.50` / `7.50` | `+4.50` / `7.12` | `+2.00` / `6.30` | 피라미드 > 개척자 > 문자 > 궁수 |
++| **과학 = `0`** | 직접 시야 | `+1.50` / `7.50` | `+5.00` / `7.25` | `+2.00` / `6.30` | 피라미드 > 개척자 > 문자 > 궁수 |
++| **과학 = `3`** | 직접 시야 | `+1.50` / `7.50` | `+8.00` / **`8.00`** | `+2.00` / `6.30` | 피라미드 > **문자(2위 역전)** > 개척자 > 궁수 |
++| **과학 = `5`** | 직접 시야 | `+1.50` / `7.50` | `+10.00` / **`8.50`** | `+2.00` / `6.30` | 피라미드 > **문자(2위)** > 개척자 > 궁수 |
++| **과학 = `5`** | 안개 툴팁 | `+1.27` / `7.45` | **`+8.50`** (상한) / **`8.12`** | `+1.70` / `6.22` | 피라미드 > **문자(2위)** > 개척자 > 궁수 (`8.50` 상한 준수) |
++
++#### 사례 E: 상대 피라미드 완공 — 19턴 안개 단독 확인 후 20턴 시스템 공개 완공 알림
++
++| 시점 및 사건 | 피라미드 (`DeltaV` / 점수 / `A_feas`) | 개척자 (`DeltaV` / 점수) | 궁수 (`DeltaV` / 점수) | 문자 (`DeltaV` / 점수) | 추천 순위 변화 |
++| :--- | :---: | :---: | :---: | :---: | :--- |
++| **19턴** 피라미드 안개 완공 (`fog_complete`) | `-8.50` / `8.38` / **`1` 유지** | `0.00` / `7.20` | `+2.55` / `6.44` | `0.00` / `6.00` | 피라미드(`8.38`) > 개척자 > **궁수(3위 역전)** > 문자 |
++| **20턴** 피라미드 공개 완공 알림 (`public_notice`) | `0.00` / **`0.00`** / **`0` 제외** | `0.00` / **`7.20`** | `+3.00` / `6.56` | `0.00` / `6.00` | **개척자(1위)** > 궁수(2위) > 문자(3위) / 피라미드 제외 |
++
++---
++
++### 1-7. ChatGPT(T06) 이식용 구현·테스트 명세
++
++#### 상수표 및 타입 정의
++- **`source_type`**: `"self" | "public_notice" | "direct_vision" | "fog_tooltip" | "fog_complete" | "stale_memory"`
++- **`construction_status`**: `"under_construction" | "complete" | "pillaged"`
++- **C06.1 `work` 6칸 배열 매핑 (`WORK_STATUS_MAP`)**:
++  - `"site"` → `("direct_vision", "under_construction")`
++  - `"fog_tooltip"` → `("fog_tooltip", "under_construction")`
++  - `"site_complete"` → `("direct_vision", "complete")`
++  - `"fog_complete"` → `("fog_complete", "complete")`
++- **핵심 상수**: `DIRECT_INIT_CONF=1.00`, `FOG_INIT_CONF=0.85`, `UC_DECAY_PER_TURN=0.10`, `UC_CONF_FLOOR=0.20`, `YIELD_DECAY_PER_TURN=0.10`, `YIELD_CONF_FLOOR=0.20`, `COMPLETE_FACT_DECAY_PER_TURN=0.03`, `COMPLETE_FACT_FLOOR_DIRECT=0.50`, `COMPLETE_FACT_FLOOR_FOG=0.40`, `PILLAGED_DECAY_PER_TURN=0.15`, `FOG_SINGLE_WEIGHT_CAP=8.50`
++- **기존 G06 하위 호환 기준**:
++  1. `status="site"`, `status="fog_tooltip"` 입력 시 `under_construction` 경로로 분기하여 기존 G04~G06의 `r_init(1.00/0.85)`, 턴당 `-0.10`, 하한 `0.20`, 안개 상한 `±8.50`, 캠퍼스 `archer +4.0 / writing +3.0+s`를 그대로 유지합니다.
++  2. `work` 배열에 `science=None`이 들어와도 예외 없이 `w_sci=0.0`으로 처리합니다.
++  3. 안개 출처(`fog_tooltip`, `fog_complete`) 단독으로는 `invalidates`(`A_feas=0`)에 절대 추가하지 않습니다.
++
++#### Python 참고 구현 (표준 라이브러리 전용, 이식용 핵심부)
++
++```python
++from dataclasses import dataclass, field
++from typing import Any, Dict, List, Optional, Sequence, Tuple
++
++DIRECT_INIT_CONF = 1.00
++FOG_INIT_CONF = 0.85
++UC_DECAY_PER_TURN = 0.10
++UC_CONF_FLOOR = 0.20
++YIELD_DECAY_PER_TURN = 0.10
++YIELD_CONF_FLOOR = 0.20
++COMPLETE_FACT_DECAY_PER_TURN = 0.03
++COMPLETE_FACT_FLOOR_DIRECT = 0.50
++COMPLETE_FACT_FLOOR_FOG = 0.40
++PILLAGED_DECAY_PER_TURN = 0.15
++PILLAGED_CONF_FLOOR = 0.20
++FOG_SINGLE_WEIGHT_CAP = 8.50
++WONDER_SAME_CONTEST_PENALTY = -66.0
++
++SOURCE_PRIORITY = {
++    "self": 5, "public_notice": 4, "direct_vision": 3,
++    "fog_complete": 2, "fog_tooltip": 2, "stale_memory": 1,
++}
++
++WORK_STATUS_MAP = {
++    "site": ("direct_vision", "under_construction"),
++    "fog_tooltip": ("fog_tooltip", "under_construction"),
++    "site_complete": ("direct_vision", "complete"),
++    "fog_complete": ("fog_complete", "complete"),
++}
++
++DISTRICT_BASE_WEIGHTS = {
++    ("CAMPUS", "under_construction"): {"archer": 4.0, "writing": 3.0},
++    ("CAMPUS", "complete"): {"archer": 2.0, "writing": 4.5, "settler": 1.5},
++    ("CAMPUS", "pillaged"): {"archer": 1.0, "writing": 1.0},
++    ("ENCAMPMENT", "under_construction"): {"archer": -6.0, "settler": 8.0},
++    ("ENCAMPMENT", "complete"): {"archer": -9.0, "settler": 9.0},
++    ("ENCAMPMENT", "pillaged"): {"archer": -2.0, "settler": 3.0},
++    ("WONDER", "under_construction"): {"archer": 6.0},
++    ("WONDER", "complete"): {"archer": 3.0},
++}
++
++def science_weight(science: Optional[int], construction_status: str) -> float:
++    if science is None or construction_status == "pillaged":
++        return 0.0
++    s = max(0, int(science))
++    if construction_status == "under_construction":
++        return min(4.5, float(s))
++    return min(5.5, round(0.5 + 1.0 * s, 2))
++
++@dataclass
++class SiteObservationRecord:
++    slot_key: Tuple[Optional[int], Optional[int], str, str]
++    owner_id: int
++    target_kind: str
++    target_name: str
++    source_type: str
++    origin_reliability: str
++    construction_status: str
++    first_seen_turn: int
++    last_seen_turn: int
++    observed_turn: int
++    completed_turn: Optional[int] = None
++    completed_seen_turn: Optional[int] = None
++    last_direct_turn: Optional[int] = None
++    last_direct_uc_turn: Optional[int] = None
++    completion_confirmed_direct_or_notice: bool = False
++    science: Optional[int] = None
++    science_turn: Optional[int] = None
++    science_source: Optional[str] = None
++    duplicate_count: int = 0
++    conflicts: List[str] = field(default_factory=list)
++
++def compute_fact_confidence(rec: SiteObservationRecord, current_turn: int) -> float:
++    if rec.source_type == "public_notice":
++        return 1.00
++    dt = max(0, current_turn - rec.last_seen_turn)
++    if rec.construction_status == "under_construction":
++        if rec.source_type == "direct_vision" and dt == 0:
++            return DIRECT_INIT_CONF
++        init_r = DIRECT_INIT_CONF if rec.origin_reliability == "direct_vision" else FOG_INIT_CONF
++        return max(UC_CONF_FLOOR, round(init_r - UC_DECAY_PER_TURN * dt, 2))
++    if rec.construction_status == "pillaged":
++        if rec.source_type == "direct_vision" and dt == 0:
++            return DIRECT_INIT_CONF
++        init_r = DIRECT_INIT_CONF if rec.origin_reliability == "direct_vision" else FOG_INIT_CONF
++        return max(PILLAGED_CONF_FLOOR, round(init_r - PILLAGED_DECAY_PER_TURN * dt, 2))
++    if rec.source_type == "direct_vision" and dt == 0:
++        return DIRECT_INIT_CONF
++    if rec.completion_confirmed_direct_or_notice and rec.last_direct_turn is not None:
++        dt_d = max(0, current_turn - rec.last_direct_turn)
++        r_d = max(COMPLETE_FACT_FLOOR_DIRECT, round(DIRECT_INIT_CONF - COMPLETE_FACT_DECAY_PER_TURN * dt_d, 2))
++        if rec.source_type == "fog_complete":
++            r_f = max(COMPLETE_FACT_FLOOR_FOG, round(FOG_INIT_CONF - COMPLETE_FACT_DECAY_PER_TURN * dt, 2))
++            return max(r_d, r_f)
++        return r_d
++    return max(COMPLETE_FACT_FLOOR_FOG, round(FOG_INIT_CONF - COMPLETE_FACT_DECAY_PER_TURN * dt, 2))
++
++def compute_yield_confidence(rec: SiteObservationRecord, current_turn: int) -> float:
++    if rec.science is None or rec.science_turn is None:
++        return 0.00
++    dt_s = max(0, current_turn - rec.science_turn)
++    init_r = DIRECT_INIT_CONF if rec.science_source == "direct_vision" else FOG_INIT_CONF
++    if rec.science_source == "direct_vision" and dt_s == 0:
++        return DIRECT_INIT_CONF
++    return max(YIELD_CONF_FLOOR, round(init_r - YIELD_DECAY_PER_TURN * dt_s, 2))
++```
++
++#### `unittest`용 입력 및 기대 결과 표
++
++| 테스트 ID | 입력 시퀀스 | 평가 턴 | 기대 상태 / 기대 출력 |
++| :--- | :--- | :---: | :--- |
++| `T_G061_A` | `16T fog_tooltip(1)` → `17T site(1)` → `18T site(1)` → `19T site_complete(1)` → `19T vision_lost` → `19T fog_complete(1)` | `24` | `completed_turn=19`, `completed_seen_turn=19`, `r_fact=0.85`, `r_yield=0.50`, `archer=+1.70`, `writing=+4.57`, `settler=+1.27` |
++| `T_G061_B` | `16T fog_tooltip(1)` → `19T fog_complete(1)` → `24T site_complete(1)` | `19`, `24` | `completed_turn=None`, `completed_seen_turn=19`; 19T `writing=+5.10`, 24T `writing=+6.00` |
++| `T_G061_C` | `19T fog_complete(1)` × 10회 | `19` | `len(records)==1`, `duplicate_count==9`, `writing=+5.10` |
++| `T_G061_D_CAP` | `19T fog_complete(science=5)` | `19` | `writing=+8.50` (`FOG_SINGLE_WEIGHT_CAP` 적용), `site_complete(5)`는 `+10.00` |
++| `T_G061_ORDER` | `19T site_complete(1)` → `16T fog_tooltip(1)`(역순) → `20T fog_tooltip(1)`(역행 충돌) | `20` | `construction_status=="complete"`, `first_seen_turn==16`, `last_seen_turn==19`, 충돌 경고 1건 |
++| `T_G061_OWNER` | `19T owner=7 site_complete(1)` → `22T owner=0 site_complete(1)` | `22` | `len(records)==0`, `len(archived)==1` (중복 가산 0) |
++| `T_G061_WONDER` | `19T 피라미드 fog_complete` → `20T 피라미드 public_notice` | `19`, `20` | 19T `feasible=True`, `delta_v=-8.50`; 20T `feasible=False`, `score=0.00` |
++
++---
++
++## 2. 검증 절차와 실제 결과
++
++| 구분 | 검증 항목 | 실행 여부 | 결과 |
++| :--- | :--- | :---: | :--- |
++| **Python 산술 검산** | 참고 구현 스크립트(`g06_1_verify.py`, Python 3.12)로 기준 + 사례 A~E 전체 점수 및 상태 전환 계산 | **실행 완료** | **통과** (사례 A~E 전 항목 소수점 둘째 자리 재현 확인; 개발 중 19턴 시야 상실 직후 동일 턴 `fog_complete`가 `science_source`를 하향시키던 결함을 단위 테스트로 발견·수정 완료) |
++| **Python 단위 테스트** | `TestG061Specification` 6개 단위 테스트(`T_G061_A`~`T_G061_WONDER`) 실행 | **실행 완료** | **6/6 통과 (`OK`, 0.002s)** |
++| **실기 데이터 대조** | 사용자 `Lua.log`(14~24턴) 및 `turns.db`(구간 `4b8e81804c7540918f628bde165d6a2d`) 대조 | **실행 완료** | **확인 완료** (16턴 `fog_tooltip`, 17턴 `site`, 19턴 완공 전환 `true` 및 C06 완공 미인식 재확인) |
++| **C06.1 게임 실기 검증** | 실제 Steam 게임에서 `C06.1`의 `site_complete` / `fog_complete` 출력 확인 | **미실행** | 미실행 (C06.1 배포 후 실기 확인 필요) |
++| **T06 통합 테스트** | ChatGPT `T06` 로컬 커밋(`a833732`)에 본 설계 이식 후 통합 테스트 | **미실행** | 미실행 (원격 GitHub 미반영, T06 이식 후 검증 필요) |
++
++---
++
++## 3. 미확인 사항
++
++1. **완공 지구 툴팁 실제 문자열 형식**: `C06.md` 8.3절에 명시된 대로, 실제 게임(한국어 UI + 기존 편의성 모드 환경)에서 완공된 캠퍼스·불가사의 툴팁에 지구명 단독 줄과 산출량 줄이 어떤 형식으로 표시되는지는 `C06.1` 실기 확인 전까지 미확인입니다.
++2. **부동소수점 반올림 경계(`round-half-to-even`)**: Python 기본 `round(4.5 * 0.85 + 1.5 * 0.50, 2)`는 이진 부동소수점 표현으로 `4.57`이 됩니다. `T06` 이식 시 `Decimal` 대신 `evaluator.py`와 동일한 Python `round(..., 2)`를 쓰는지 합의가 필요합니다.
++3. **약탈 상태 수집 경로**: `C06.1` Lua는 `"캠퍼스 (약탈됨)"` 문구를 현재 기록하지 않으므로, 본 보고서의 `pillaged` 상태 전환 및 감쇠(`-0.15/턴`)는 향후 Lua 확장 시 적용할 예비 명세입니다.
++4. **확장 6종 지구 가중치 튜닝**: 성지·극장가·상업 중심지·항만·산업구역·정부청사 가중치는 10판 실험 전 초기 설계 가정입니다.
++
++---
++
++## 4. 통합 시 주의점 (ChatGPT T06 연계)
++
++1. **`fact_key`에서 상태 제거 필수**: 기존 `c03_adapter.py`의 `fact_key=f"district:{district}:{status}"`를 유지하면 `under_construction`과 `complete`가 별도 사실로 남아 중복 가산됩니다. 반드시 `slot_key = (x, y, target_kind, target_name)` 단일 키로 통합해 주세요.
++2. **동일 턴 시야 상실 후 `fog_complete` 역전 방지**: 사례 A(19턴)처럼 같은 턴에 `site_complete` → 시야 상실 → `fog_complete`가 연달아 들어올 때, `last_direct_turn == observed_turn`이면 `origin_reliability`와 `science_source`를 `"fog"`로 하향하지 않도록 가드를 넣어 주세요.
++3. **`completed_turn` vs `completed_seen_turn` 분리 저장**: DB나 메모리 스냅샷에서 `completed_turn`을 임의로 채우지 말고, `T-1` 직접 시야 건설 중 → `T` 직접 시야 완공(또는 `public_notice`)일 때만 확정 기록하고, 그 외에는 `completed_seen_turn`만 채워 주세요.
++4. **`c03_events` 및 `turns.db` 연동**: `C06.1`의 `site_complete`·`fog_complete`는 `VIC666S`의 `hint`를 `null`로 유지하므로, 반드시 `VIC666C03|`의 `work` 6칸 배열을 `SiteObservationTracker.ingest_c06_work()`로 직접 투입해야 완공 관측이 평가기에 전달됩니다.
+diff --git a/docs/submissions/G06.md b/docs/submissions/G06.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c87710394a5a4aa782b8b89f7ec38b5e3064dd9a
+--- /dev/null
++++ b/docs/submissions/G06.md
+@@ -0,0 +1,163 @@
++# G06 · 탐험한 안개 칸 툴팁 관측(`fog_tooltip`) 가중치 설계
++
++- **과제 ID**: `G06`
++- **작성자**: Gemini
++- **제출 대상 경로**: `docs/submissions/G06.md`
++- **기반 자료**: `docs/submissions/G02.md`(감쇠 규칙), `docs/submissions/G05.md`(`point`/`work` 이벤트), `docs/submissions/C05.md`(최신 커밋 `7775259`), 문명 VI 원본 `Base/Assets/UI/ToolTips/PlotToolTip.lua` 703-734행 대조 결과
++- **변경 요약**: 탐험한 안개(`IsRevealed=true, IsVisible=false`) 칸에서 툴팁으로 확인한 상대 공사 정보(`source_type="fog_tooltip"`)의 신뢰도 상한·감쇠·승격 규칙, 반영 범위, Python 검산 예시 2종, 위험 통제 및 `T06`용 상수표와 코드 수정 제안을 정리함.
++
++---
++
++## 결과물
++
++### 1. 새 `source_type` `"fog_tooltip"`의 신뢰도·감쇠 및 우선순위 규칙
++
++#### 1-1. 신뢰도 및 감쇠 산식
++- 문명 VI 원본 `PlotToolTip.lua`(703-734행)는 탐험한 안개 칸에 대해 시야 확인 없이 `FetchData(pPlot)`을 호출하므로, 툴팁 글자는 **커서를 올린 턴 기준 현재 상태**입니다.
++- 다만 ① 다시 확인하려면 플레이어가 커서를 직접 올려야 하고, ② 커서 이동 직전 이전 칸 툴팁 문구가 잔류할 위험이 구조적으로 남기 때문에 **초기 신뢰도 상한(`r_max = 0.85`)**과 **마지막 툴팁 확인 턴(`last_tooltip_turn`) 기준 선형 감쇠**를 적용합니다.
++
++```text
++r_fog_tooltip(dt) = max(0.20, round(0.85 - 0.10 * dt, 2))
++dt = max(0, current_turn - last_tooltip_turn)
++```
++
++- `dt = 0` (툴팁 확인 당일): `r = 0.85`
++- `dt = 1` (1턴 경과): `r = 0.75`
++- `dt = 2` (2턴 경과): `r = 0.65`
++- `dt >= 7` (7턴 이상 경과): 하한 `r = 0.20` 유지
++
++#### 1-2. `source_type` 4종 비교표
++
++| `source_type` | 관측 근거 | 초기 신뢰도(`dt=0`) | 감쇠 규칙(`r(dt)`) | `dt` 기준 턴 | 우선순위 | `A_feas=0` 영구 제외 허용 |
++| :--- | :--- | :---: | :--- | :--- | :---: | :---: |
++| `public_notice` / `self` | 시스템 공개 알림, 내 정보 | `1.00` | 감쇠 없음 (`1.00` 고정) | 해당 없음 | **1 (최우선)** | 허용 |
++| `direct_vision` | 현재 시야(`IsVisible=true`) 직접 관측 | `1.00` | 현재 턴 `1.00` (시야 이탈 시 `stale_memory` 전환) | `0` | **2** | 허용 |
++| `fog_tooltip` | 탐험한 안개(`IsRevealed=true, IsVisible=false`) 1초+ 툴팁 확인 | **`0.85` (상한)** | `max(0.20, 0.85 - 0.10 * dt)` | `last_tooltip_turn` | **3** | **불가 (단독 제외 금지)** |
++| `stale_memory` | 과거 `direct_vision` 후 시야 상실 | `1.00` (이탈 전) | `max(0.20, 1.00 - 0.10 * dt)` | `last_seen_turn` | **4** | 불가 |
++
++#### 1-3. `fog_tooltip`과 `direct_vision` 간 우선순위·승격 규칙
++동일 `(entity_id, fact_key)`에 대해 중복 가산을 금지하고 아래 규칙으로 1건만 유지합니다.
++
++1. **`fog_tooltip` -> `direct_vision` (승격)**: `fog_tooltip`으로 먼저 확인한 공사를 같은 턴 또는 이후 턴에 `direct_vision`으로 다시 보면 **`direct_vision`이 우선**합니다. `first_seen_turn`은 최초 관측 턴으로 유지하되, `source_type="direct_vision"`, `last_seen_turn=current_turn`, `r=1.00`으로 승격하며 기존 `fog_tooltip` 가산치는 대체합니다(중복 가산 금지).
++2. **`direct_vision` -> 같은 턴 `fog_tooltip` (하향 덮어쓰기 금지)**: 같은 턴에 이미 `direct_vision`이 있으면 `fog_tooltip`이 덮어쓰지 못합니다.
++3. **`stale_memory` -> 더 최신 턴 `fog_tooltip` (갱신 허용)**: 과거 `direct_vision` 후 시야를 잃어 `stale_memory`가 된 칸을 이후 턴(`tooltip_turn > last_seen_turn`)에 안개 툴팁으로 다시 확인하면, `fog_tooltip`(`r=0.85`, `last_tooltip_turn=tooltip_turn`)으로 갱신합니다.
++
++---
++
++### 2. 정보 종류별 반영 범위
++
++| 정보 종류 | `fog_tooltip` 반영 여부 | 반영 규칙 및 근거 |
++| :--- | :---: | :--- |
++| **상대 특수지구·불가사의 공사 착공 및 과학 수치** | **반영** | `{"turn":T,"work":[owner,x,y,"캠퍼스",1,"fog_tooltip"]}` 수신 시 공사 보정 및 `work_science` 반영(단, `r_fog_tooltip(dt)` 및 가중 상한 적용) |
++| **이미 접촉한 상대의 소유자·도시 확인** | **반영** | 수집부(`C06`)가 공식 접촉 상대의 공개 이름과 일치시킨 `owner` ID만 수용 |
++| **미접촉 문명의 영토·공사** | **제외** | 공개 외교 접촉 전에는 소유자 대조 불가하므로 반영 제외 |
++| **부족 마을(`hut`)·야만인 주둔지(`camp`)** | **제외** | 이번 범위에서 제외. 툴팁 근거로는 현재 시야와 같은 `point`(`seen`/`out`/`back`/`gone`) 이벤트가 생성되지 않음 |
++| **미탐험 칸(검은 맵, `IsRevealed=false`)** | **원천 금지** | 게임 툴팁 자체가 없으며, 어떤 추정 가산도 금지 |
++
++---
++
++### 3. 재현 가능한 계산 예시 (Python 산술 검산 완료)
++
++- **공통 산식(G01/G05 유지)**:
++  - `Score(c) = round(((V_base(c) + DeltaV_obs(c)) / T_eff(c)) * M_diff(c) * A_feas(c), 2)`
++  - 상대 캠퍼스 공사(`work_science = 1`) 기본 관측 보정(G05 기준): `archer: +4.0`, `writing: +(3.0 + work_science) = +4.0`
++- **공통 사건**: 16턴에 탐험한 안개 속 스털링(스코틀랜드) 캠퍼스 `(15, 25)`에서 `{"turn":16,"work":[owner,15,25,"캠퍼스",1,"fog_tooltip"]}` 관측.
++
++#### 예시 1: 16턴 안개 툴팁 확인 -> 18턴 추천 순위 변화 (`dt = 2`, `r = 0.65`)
++- **상황**: 온라인 속도(`S=0.50`), 황제 난이도(`M_diff`: 군사 `1.05`, 내정/연구 `1.00`), 18턴(17턴 쿠마이 건설 후 2기째 개척자 `Cost_std=110` -> 온라인 `55`), 수도 생산력 `9.5/턴`, 과학 `3.5/턴`.
++- **후보 소요 턴**: 개척자(2기째) `T=ceil(55/9.5)=6`, 궁수 `T=ceil(30/9.5)=4`, 문자(유레카 40% 적용 `15`) `T=ceil(15/3.5)=5`.
++- **18턴 신뢰도**: `r_fog_tooltip(18 - 16) = max(0.20, 0.85 - 0.10 * 2) = 0.65`.
++
++| 선택지 | 반영 전 (18턴, 캠퍼스 미관측) | 반영 후 (16턴 `fog_tooltip`, `r=0.65`) | 순위 변화 |
++| :--- | :--- | :--- | :--- |
++| **생산 · 궁수** | `(22 / 4) * 1.05 = 5.78` (2위) | `((22 + 4.0*0.65) / 4) * 1.05 = 6.46` (**1위**) | **2위 -> 1위 역전** |
++| **확장 · 개척자(2기째)** | `(36 / 6) * 1.00 = 6.00` (**1위**) | `(36 / 6) * 1.00 = 6.00` (2위) | 1위 -> 2위 |
++| **연구 · 문자** | `(24 / 5) * 1.00 = 4.80` (3위) | `((24 + 4.0*0.65) / 5) * 1.00 = 5.32` (3위) | 3위 유지 (`+0.52`) |
++
++#### 예시 2: 같은 공사를 18턴에 `direct_vision`으로 다시 본 경우 (승격·중복 가산 차단)
++
++- **예시 2-A (예시 1 연장 · 황제 난이도)**: 18턴에 정찰병이 `(15, 25)` 시야를 확보해 `direct_vision`으로 재관측.
++  - 기존 16턴 `fog_tooltip`(`r=0.65`)을 `direct_vision`(`r=1.00`)으로 **승격**(중복 가산 금지).
++  - **궁수**: `((22 + 4.0 * 1.00) / 4) * 1.05 = 6.83` (1위 유지 및 격차 확대), **개척자**: `6.00` (2위), **문자**: `((24 + 4.0 * 1.00) / 5) * 1.00 = 5.60` (3위).
++  - *(오류 대조: 만약 중복 가산 버그로 `0.65 + 1.00 = 1.65`가 곱해지면 궁수 `7.51`, 문자 `6.12`가 되어 문자가 개척자(`6.00`)를 부당 역전함 -> 승격 규칙으로 차단.)*
++
++- **예시 2-B (`fog_tooltip` 유지 -> `direct_vision` 확정 시 순위 역전 · 불멸자 난이도)**:
++  - 상황: 온라인 속도(`0.50`), 불멸자(`M_diff`: 군사 `1.15`, 내정 `1.00`), 수도 `8.5/턴`, 과학 `4.0/턴`, 1기째 개척자(`T=ceil(40/8.5)=5`), 궁수(`T=ceil(30/8.5)=4`), 문자(유레카 `T=ceil(15/4.0)=4`).
++
++| 선택지 | 반영 전 (18턴) | 16턴 `fog_tooltip` -> 18턴 (`r=0.65`) | 18턴 `direct_vision` 승격 (`r=1.00`) |
++| :--- | :--- | :--- | :--- |
++| **생산 · 궁수** | `(22/4)*1.15 = 6.32` (2위) | `((22+2.60)/4)*1.15 = 7.07` (2위) | `((22+4.00)/4)*1.15 = 7.47` (**1위 역전**) |
++| **확장 · 개척자(1기째)** | `(36/5)*1.00 = 7.20` (**1위**) | `7.20` (**1위 유지**) | `7.20` (2위) |
++| **연구 · 문자** | `(24/4)*1.00 = 6.00` (3위) | `((24+2.60)/4)*1.00 = 6.65` (3위) | `((24+4.00)/4)*1.00 = 7.00` (3위) |
++
++- **의미**: `fog_tooltip`의 상한(`0.85`)과 2턴 감쇠(`0.65`) 덕분에 불확실한 안개 툴팁만으로는 성급한 역전이 억제되다가, 18턴 `direct_vision` 확정(`r=1.00`) 시 비로소 궁수가 1위로 역전합니다.
++
++---
++
++### 4. 위험과 제한
++
++1. **이전 칸 문구 잔류(Stale Tooltip) 위험과 가중 상한**:
++   - 수집부(`C06`)가 "커서 이동 후 툴팁 문구 변경 + 1초 유지" 조건으로 1차 차단하지만, 안개 칸에서는 타일 데이터 직접 대조가 불가능해 잔여 오판정 위험이 남습니다.
++   - 이를 평가 단계에서 통제하기 위해 ① 초기 신뢰도 상한 `r_max = 0.85`, ② 단일 `fog_tooltip` 사실의 가중 변동 상한 `|w_k * r| <= 8.50` (단, 불가사의 착공 페널티처럼 원래 스케일이 큰 항목은 `0.85 * w_k` 상한만 적용), ③ **`fog_tooltip` 단독으로 `A_feas = 0`(후보 영구 제외) 처리 금지** 세 가지 제한을 둡니다.
++2. **게임 UI 특성 및 정보 정책 명시**:
++   - `fog_tooltip`은 순수한 과거 기억이 아니라, 문명 VI 원본 `PlotToolTip.lua`(703-734행)가 탐험한 안개 타일의 현재 데이터를 툴팁으로 노출하는 UI 특성에서 나오는 정보입니다. 플레이어 화면에 실제로 표시되는 정보이므로 수집 원칙에는 부합하나, 사용자가 원할 때 끌 수 있도록 설정 플래그(`allow_fog_tooltip: bool = True`)로 분리 관리합니다.
++3. **미탐험 칸 추정 가산 금지**:
++   - `IsRevealed == false`(검은 맵) 타일에 대해서는 어떤 툴팁·추정 가산도 허용하지 않습니다.
++
++---
++
++### 5. ChatGPT(`T06`) 이식용 수식 및 상수 요약표
++
++| 항목 / 상수명 | 권장 값 | 설명 |
++| :--- | :--- | :--- |
++| `SOURCE_PRIORITY` | `{"public_notice": 4, "self": 4, "direct_vision": 3, "fog_tooltip": 2, "stale_memory": 1}` | 동일 `(entity_id, fact_key)` 병합 시 우선순위 비교 |
++| `FOG_TOOLTIP_INITIAL_CONFIDENCE` | `0.85` | `fog_tooltip` 초기 신뢰도 상한 (`dt = 0`) |
++| `FOG_TOOLTIP_DECAY_PER_TURN` | `0.10` | 마지막 툴팁 확인 턴 이후 턴당 감쇠율 |
++| `DECAY_FLOOR` | `0.20` | `fog_tooltip` 및 `stale_memory` 공통 신뢰도 하한 |
++| `FOG_TOOLTIP_MAX_ABS_DELTA` | `8.50` | 일반 지구/시설 `fog_tooltip` 단일 보정 절댓값 상한(불가사의 제외) |
++| `FOG_TOOLTIP_ALLOW_INVALIDATE` | `False` | `fog_tooltip` 단독으로 `A_feas=0` 제외 금지 |
++| `ALLOW_FOG_TOOLTIP` | `True` (설정 가능) | 안개 툴팁 가중치 반영 온/오프 스위치 |
++
++---
++
++### 6. 코드 수정 제안 (분리 제안 - 직접 수정 미적용)
++
++이번 `G06`은 설계·규칙 문서 제출이므로 `evaluator.py`와 `c03_adapter.py`는 직접 수정하지 않았습니다. `T06` 통합 시 아래 3곳만 추가하면 됩니다.
++
++1. **`src/evaluator.py`**:
++   - `VALID_SOURCES`에 `"fog_tooltip"` 추가.
++   - `decay_factor()`에 `source_type == "fog_tooltip"` 분기 추가: `max(floor, round(0.85 - decay_per_turn * dt, 2))`.
++   - `deduplicate_facts()`에서 같은 `(entity_id, fact_key)` 병합 시 `last_seen_turn`이 같거나 더 최신이면 `SOURCE_PRIORITY` 비교로 `direct_vision`이 `fog_tooltip`을 승격 대체하도록 보강(동일 턴 하향 덮어쓰기 방지).
++   - `evaluate_early_choices()`에서 `fact.source_type == "fog_tooltip"`이면 `invalidates` 무시(`A_feas=0` 차단).
++2. **`src/c03_adapter.py`**:
++   - `_extract_work_updates()`에서 C06 6원소 형식 `{"turn":T,"work":[owner,x,y,"캠퍼스",1,"fog_tooltip"]}` 파싱 지원(기존 3원소 `["캠퍼스",1,"site"]` 하위 호환 유지).
++   - `work` 출처가 `"fog_tooltip"`이고 `sites`에 해당 좌표가 아직 없더라도(안개 속이라 `sites` 미등록), `owner != "self"`인 접촉 문명 공사라면 `source_type="fog_tooltip"`으로 `ObservationFact`를 생성.
++3. **단위 테스트 (`tests/test_g06_fog_tooltip.py` 제안)**:
++   - 예시 1(황제 16턴 `fog_tooltip` -> 18턴 `r=0.65` 역전), 예시 2-A(승격·중복 가산 차단), 예시 2-B(불멸자 `direct_vision` 승격 시 역전), `fog_tooltip`의 `A_feas=0` 차단 및 `allow_fog_tooltip=False` 비활성화 테스트 추가.
++
++---
++
++## 검증 절차와 실제 결과
++
++1. **예시 1·2 및 오류 대조 Python 산술 검산**: **수행 완료 (통과)**
++   - Python 3 스크립트로 예시 1(황제 18턴, `r=0.65`), 예시 2-A(황제 18턴 `r=1.00` 승격 및 중복 가산 오류 대조), 예시 2-B(불멸자 18턴 `r=0.65 -> 1.00` 역전) 전체 수치를 소수점 둘째 자리 반올림까지 일치 확인함.
++2. **`evaluator.py` / `c03_adapter.py` 코드 반영 및 단위 테스트**: **미실행** (이번 G06 요청 범위에서 코드 수정은 제안으로 분리)
++3. **실제 Steam 환경(`C06` Lua + `T06` 통합본) 실기 검증**: **미실행**
++
++---
++
++## 미확인 사항
++
++- **상대 불가사의 `fog_tooltip` 포맷**: `C06` 예시는 `"캠퍼스"`(특수지구) 기준이며, 불가사의 공사 툴팁에서 산출량 숫자가 없는 경우(`work`의 5번째 요소가 `0` 또는 `null`)의 정확한 JSON 포맷은 `C06` 구현 시 확정 필요.
++- **초기 신뢰도 상한(`0.85`) 튜닝**: `0.85`는 잔여 툴팁 오판정 위험을 고려한 실험용 가정치이며, `C06` 실기 테스트에서 문구 잔류 오탐률이 0%에 가까우면 `0.90`으로 상향, 오탐이 발견되면 `0.75`로 하향 조정 가능.
++
++---
++
++## 통합 시 주의점
++
++- **Claude (`C06` Lua 수집부)**:
++  - `{"turn":T,"work":[owner,x,y,"캠퍼스",1,"fog_tooltip"]}` 출력 시 미접촉 문명과 미탐험 타일(`IsRevealed=false`)은 절대 기록하지 말고, 커서 이동 후 툴팁 문구가 실제로 바뀐 경우에만 1초 유지 뒤 출력해 주세요.
++  - 기존 `site` 출처 `"work"`와 구분할 수 있도록 6번째 필드에 `"fog_tooltip"` / `"site"` 출처 태그를 항상 유지해 주세요.
++- **ChatGPT (`T06` 통합·어댑터)**:
++  - `collector.py`에서 `work`의 6번째 필드가 `"site"`뿐 아니라 `"fog_tooltip"`일 때도 과학 수치와 좌표를 평가 입력으로 전달하도록 허용해 주세요.
++  - `sites`가 비어 있는 안개 칸(16턴 스털링 캠퍼스 사례)에서도 `work(..., "fog_tooltip")`만으로 `ObservationFact`가 생성되되, 이후 `sites` + `direct_vision`이 들어오면 동일 `(owner:x,y, district:CAMPUS:under_construction)` 키로 중복 없이 승격되도록 키 형식을 맞춰 주세요.
+diff --git a/docs/submissions/T06.1.md b/docs/submissions/T06.1.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c2c16e28cd8f61a3efa0336d835273a58d2e9d75
+--- /dev/null
++++ b/docs/submissions/T06.1.md
+@@ -0,0 +1,52 @@
++# T06.1 · 완공 관측 통합 및 Windows 실기 체크리스트
++
++## 결과물
++
++T05 `7ad6ceb` → T06 `a833732`에 [Claude C06.1](C06.md) PR #8 `14ee021`과 [Gemini G06.1](G06.1.md) PR #9 `e521249`를 통합했습니다. C06.1 Lua와 모의 시험은 원본 그대로입니다.
++
++### Windows 설치
++
++1. 문명 VI와 이전 감시창을 종료하고 ZIP 전체를 새 폴더에 풉니다. 이전 기록을 따로 보관하려면 사용자 홈의 .vic666 폴더를 복사합니다.
++2. START.cmd를 실행합니다. 전용 Python이 없으면 다운로드 안내를 확인합니다. **4번**을 선택합니다. C01과 정찰 모드를 설치합니다. 기존 C05·C05.1·C06 세 파일의 해시가 등록된 값과 일치하면 게임 문서 폴더의 VIC666-backups 아래에 백업 후 C06.1로 자동 갱신합니다. 수정본이나 백업 불일치 시 덮어쓰지 않습니다.
++3. 감시 시작 후 문명 VI를 실행합니다. 추가 콘텐츠에서 VIC666 Collector (C01) 및 VIC666 Scout (C03)을 활성화합니다. C03은 모드 목록에 남아 있는 표시 이름입니다. 실제 버전은 감시창의 version C06.1로 확인합니다.
++4. 이후 **2번**으로 실행하면 기존 Lua.log부터 읽습니다. 4번은 이전 로그를 건너뜁니다. 안개 보정을 끄려면 명령 프롬프트에서 `set VIC666_ALLOW_FOG_TOOLTIP=0`을 입력하고 같은 창에서 START.cmd를 실행합니다. 이벤트 기록은 계속됩니다.
++
++### 다음 실기 체크리스트
++
++- [ ] 4번 설치에서 이전 버전 백업, C06.1 업데이트, G06.1 보정 켬을 확인합니다. 게임 실행 전 C06 기록이 새로 표시되지 않아야 합니다.
++- [ ] 같은 세이브가 있으면 14턴부터 시작합니다. 부족 마을 방문 후 해당 마을의 추천 종료를 확인합니다.
++- [ ] 16턴 전후 스코틀랜드 공식 접촉 뒤 탐험한 안개 속 스털링 캠퍼스 (15,25)에 커서를 2초 이상 유지합니다. 건설 중이면 fog_tooltip, 처음 확인한 안개 관측이면 신뢰도 0.85를 기대합니다.
++- [ ] 다른 타일로 옮겼다가 같은 턴에 돌아옵니다. 같은 내용의 work로 점수가 중복되지 않아야 합니다. 도심으로 이동했을 때 캠퍼스가 도심 좌표에 잘못 기록되지 않는지 확인합니다.
++- [ ] 종교관 화면을 열고 닫고 다시 연 뒤 신성의 반짝임을 선택합니다. closed와 chosen 및 pantheon_chosen을 확인합니다.
++- [ ] 17~18턴 전후 직접 시야에 들어온 캠퍼스의 건설 중 툴팁을 확인합니다. site와 직접 시야 신뢰도 1.00을 확인합니다.
++- [ ] **완공 직후 정찰병 이동 전에** 캠퍼스가 직접 보이는 동안 커서를 2초 이상 올립니다. site_complete와 화면의 실제 과학 표시를 대조합니다. 과학이 안 보이면 미확인으로 기록합니다.
++- [ ] 같은 턴에 시야를 잃은 뒤 다른 칸에서 커서를 옮겨 탐험한 안개 속 완공 캠퍼스를 2초 이상 확인합니다. fog_complete가 들어와도 해당 턴의 직접 확인 근거가 우선입니다.
++- [ ] 다음 턴에 여전히 안개라면 다시 한 번 확인합니다. 이후 2~5턴 동안 재확인하지 않고 완공 사실과 과학 신뢰도가 다르게 감소하는지 봅니다. 직접 완공 이력이 있으면 완공 신뢰도는 0.85보다 높을 수 있습니다.
++- [ ] 검은 미탐험 칸과 내 지구가 상대 지구로 가산되지 않는지 확인합니다. 약탈 지구, 불가사의와 야만인 주둔지는 발견한 경우만 대조합니다.
++- [ ] 게임과 감시창을 종료합니다. 다음 실행 전에 Lua.log와 turns.db를 별도로 보관합니다. 실제 턴, 좌표, 화면 문구와 과학 수치, 감시창을 함께 기록합니다. 개인 자료는 공개 저장소에 올리지 않습니다.
++
++## 검증 절차와 실제 결과
++
++### 실제 C06 로그 재생
++
++14~24턴 기존 기록의 DB 복사본에서 새 구간으로 재생했습니다. 도시 수 11건, 정찰 표본 62건, 부족 마을 상태 11건이 기존 구간과 일치했습니다. 충돌 0건입니다. 새 표에는 work 2건, tip 26건, 종교관 화면 5건, 선택 확정 1건을 저장했습니다. 기존 네 표의 과거 행, DB 무결성, 원본 파일 해시를 확인했습니다.
++
++16턴 안개 건설 중 과학 1, 17턴 직접 건설 중 과학 1, 18턴 직접 건설 중, 19턴 직접 완공 후 시야 이탈을 확인했습니다. 이전 C06에서 완공 후 과학 수치는 수집되지 않았습니다. 건설 중 수치를 완공 후에 복사하지 않았습니다. G06.1 재계산 결과 24턴 완공 사실 신뢰도는 0.85, 해당 캠퍼스의 문자 보정은 +3.82입니다. 이 값은 로그를 새 평가기로 재생한 결과입니다.
++
++### Linux 모의 검증
++
++- Python 3.12에서 루트의 `python3 -B -m unittest` 39개와 `PYTHONPATH=src python3 -B -m unittest discover -s tests` 28개 통과. G06.1 명세에 따라 기존 Lua 해시와 안개 불가사의 보정 기대값을 갱신했습니다.
++- Lua 5.1의 check_c03.lua 통과. VIC666_DEBUG=1로 출력한 이벤트 100줄을 수집기에 재입력해 형식 오류 0건을 확인했습니다. check_t031_mock.py와 check_t032_mock.py도 통과했습니다. 두 Python 모의 시험은 VIC666_LUA51로 Lua 5.1 공유 라이브러리를 지정합니다.
++- launcher.check()와 `python3 -I -B -X utf8 launcher.py --check` 통과. 임시 게임 폴더에서 C05, C05.1, C06 원본을 각각 백업 후 업데이트하고 백업 바이트 및 반복 실행을 확인했습니다.
++- 모의 사례 A에서는 19턴 완공 후 과학 1이 실제로 입력됐다고 가정합니다. 24턴 완공 사실 0.85, 과학 0.50, 궁수 +1.70, 문자 +4.57, 개척자 +1.27입니다. 실기 로그에는 없는 조건입니다.
++
++## 미확인 사항
++
++Windows 배치 및 게임 실행, 실제 한국어 완공·약탈·불가사의 툴팁과 완공 후 과학 수치의 구성은 미확인입니다. `work_kind`는 제안 단계입니다. 안개에서 종류를 확정할 수 없는 이름은 별도 보정 없이 표시합니다. 공개 불가사의 알림과 명시적인 약탈 상태를 평가하는 로직은 모의 시험으로 확인했습니다. C06.1은 해당 이벤트를 별도로 발행하지 않으므로 진단 문구만으로 생성하지 않습니다.
++
++## 통합 시 주의점
++
++- work 6칸 형식을 유지합니다. site와 site_complete는 같은 턴의 sites 행에서 소유자·좌표·이름·완공 상태를 대조합니다. fog_tooltip과 fog_complete는 공식 접촉을 확인합니다. conflict와 tooltip-only는 저장하되 과학 보정에서 제외합니다.
++- 동일 좌표·종류·이름의 현행 관측 하나만 평가합니다. 최초 완공 확인 턴과 실제 완공 턴을 구분하며 연속 두 턴의 직접 관측이나 공개 알림이 없으면 실제 완공 턴은 비워 둡니다. 완공 사실은 턴당 0.03, 표시 과학은 0.10씩 감쇠합니다. 일반 보정과 불가사의 안개 보정 한도는 ±8.50입니다. 감시창 수치는 소요 턴과 난이도를 적용하기 전 후보별 보정입니다.
++- 기존 SQLite 표 위에 observation_events와 work 전용 고유 인덱스를 추가합니다. seq는 수신 순서, scout_seq는 수신 직전의 정찰 표본 번호입니다. 구간과 턴이 같고 배열이 같은 work만 중복 제거합니다. 선택 화면을 닫고 다시 여는 기록은 유지합니다. 새 구간에는 이전 기억을 자동으로 합치지 않습니다. 기존 DB에 없던 이벤트는 원본 로그 없이 복원할 수 없습니다.
++- C06.1 Lua SHA-256은 `03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8`입니다.
+diff --git a/docs/submissions/T06.md b/docs/submissions/T06.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ec88ad32bf5f162bfef791143d958301f22772d
+--- /dev/null
++++ b/docs/submissions/T06.md
+@@ -0,0 +1,36 @@
++# T06 · 안개 툴팁 평가와 Windows 통합 패키지
++
++## 결과물
++
++T05 통합본 7ad6ceb 위에 PR #8의 1163dba와 사용자 제공 [G06 원문](G06.md)을 통합했습니다. 유실된 T06은 공유된 대화와 요구사항을 바탕으로 다시 구현했습니다. Claude의 C06 Lua와 check_c03.lua는 원본 그대로입니다.
++
++### Windows 실행
++
++1. ZIP 전체를 새 폴더에 풉니다. 문명 VI를 종료하고 START.cmd를 실행합니다. 전용 Python이 없으면 다운로드 안내를 확인합니다.
++2. **4번**을 선택합니다. C01을 설치하고 C05 또는 C05.1의 세 파일이 알려진 SHA-256과 일치하면 게임 문서 폴더의 VIC666-backups 아래 버전별로 백업한 뒤 C06으로 업데이트합니다. 수정된 파일이나 백업 불일치가 있으면 중단합니다.
++3. 게임에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켭니다. 모드 목록의 C03은 기존 표시 이름입니다. 새 게임 로그에서 version이 C06인지 확인합니다. 4번은 감시 시작 전의 로그를 건너뜁니다. 이후 2번으로 기존 로그를 포함해 감시할 수 있습니다.
++4. 공식 접촉한 문명의 탐험한 안개 속 공사 칸에 커서를 옮겨 1초 이상 둡니다. 감시창에서 관측 턴과 신뢰도, 후보별 보정값을 확인합니다. 보정값은 소요 턴과 난이도를 적용하기 전의 수치입니다. 실제 생산력과 선택지 입력이 없을 때 최종 순위를 추정하지 않습니다.
++5. 안개 보정을 끄려면 압축을 푼 폴더의 명령 프롬프트에서 `set VIC666_ALLOW_FOG_TOOLTIP=0` 실행 후 같은 창에서 `START.cmd`를 실행합니다. Lua 원본의 로그 출력은 유지됩니다.
++
++### 설계 가정
++
++G06의 초기 신뢰도 0.85는 실험값입니다. 마지막 확인 이후 턴당 0.10씩 내리고 하한은 0.20입니다. 일반 관측 한 건의 후보별 보정은 ±8.50 이내입니다. 불가사의는 별도 보정하며 안개 근거만으로 후보를 제외하지 않습니다. 직접 시야가 우선하고 동일 공사의 최초 관측 턴을 유지합니다. 안개에서 읽은 과학 수치를 직접 관측으로 옮기지 않습니다. 미탐험 칸과 소유자 미확인 공사는 평가하지 않습니다.
++
++## 검증 절차와 실제 결과
++
++Linux의 Python 3.12와 Lua 5.1 모의 환경에서 다음 검사를 수행했습니다.
++
++- 저장소 루트에서 `python3 -B -m unittest` 33개, `PYTHONPATH=src python3 -B -m unittest discover -s tests` 19개가 통과했습니다.
++- `launcher.check()`, check_t031_mock.py, check_t032_mock.py, check_c03.lua가 통과했습니다. 두 Python 모의 시험에는 VIC666_LUA51로 Lua 5.1 공유 라이브러리 경로를 지정했습니다. VIC666_DEBUG=1로 얻은 C03 이벤트 66줄을 수집기에 넣어 형식 오류 0건을 확인했습니다.
++- 임시 게임 폴더에서 7ad6ceb과 7775259의 원본 모드를 각각 설치한 뒤 백업 바이트, C06 업데이트와 재실행 시 기존 모드 일치를 확인했습니다. 모의 감시창에서 이전 C04 로그 건너뛰기, 새 기록, 파일 재작성과 구간 초기화를 확인했습니다.
++- G06의 캠퍼스 과학 1 사례에서 16턴 관측 보정은 궁수와 문자 각각 +3.40, 18턴에는 +2.60입니다. 외교 보정을 분리한 황제 예시의 궁수 점수는 5.78 → 6.46 → 직접 시야 6.83, 불멸자 예시는 6.32 → 7.07 → 7.47입니다. 재관측 때 중복 가산이 없었습니다.
++
++## 미확인 사항
++
++Windows 배치 실행, 실제 문명 VI UI와 로그, 대형 맵 성능은 이번 환경에서 확인하지 못했습니다. 실제 안개 툴팁과 문명명 매칭은 [C06 실기 체크리스트](C06.md)로 확인합니다.
++
++## 통합 시 주의점
++
++안개 관측은 감시 구간 메모리에 저장하며 구간 변경이나 재시작 시 초기화합니다. SQLite 정찰 표본만으로는 안개 이벤트가 복원되지 않습니다. 동일 턴 정찰 표본보다 먼저 온 이벤트는 해당 표본의 접촉 목록을 확인한 뒤 반영합니다. C06 work에는 지구와 불가사의의 구분자가 없습니다. 알려진 캠퍼스·주둔지·피라미드에는 기존 규칙을 적용하고 그 밖의 이름에는 임의 점수를 부여하지 않습니다.
++
++C06 Lua SHA-256은 `96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7`입니다.
+diff --git a/launcher.py b/launcher.py
+index 259e979ae93d44ddd7f49149d8694f00cdd9d894..cf937f8f51c9a1a29fe2bfbc2f1c4f99fab233b1 100644
+--- a/launcher.py
++++ b/launcher.py
+@@ -18,6 +18,9 @@ LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb
+ LEGACY["T03.3"] = ('596e1a23663298f5a79ab7d091a8d222535e75cc23705e1489373731db0f68c4', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '31fafc5c63ec874de8e4ef835f6ebe792f236b3279e7e30d0538c123e3ee8b83')
+ LEGACY["C03"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '976a692ab412934bdf1cf6865380b5edc9ad1e9d3da2e0d203eb5977bf3f6c91')
+ LEGACY["C04"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', 'd0506fbce6abf8df64de534ad7d1147b1256f791d388b02b1c2e0179a5b9b43c')
++LEGACY["C05"] = LEGACY["C04"][:2] + ("53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98",)
++LEGACY["C05.1"] = LEGACY["C04"][:2] + ("3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91",)
++LEGACY["C06"] = LEGACY["C04"][:2] + ("96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7",)
+ MOD = "VIC666Collector"
+ FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
+ SOURCE = ROOT / "mod" / MOD
+@@ -74,7 +77,7 @@ def install(game, mod=MOD):
+                             (base/p).write_bytes(old[p])
+                             (base/p).replace(target/p)
+                         raise
+-                return version+" 백업 완료 · C05 업데이트 완료"
++                return version+" 백업 완료 · C06.1 업데이트 완료"
+         raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
+     with tempfile.TemporaryDirectory(dir=mods) as stage:
+         folder = Path(stage) / mod
+@@ -112,12 +115,21 @@ def check():
+     print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장")
+ 
+ 
+-def watch(path, database, limit=None):
++def watch(path, database, limit=None, *, skip_existing=False):
+     import time
+     database.parent.mkdir(parents=True, exist_ok=True)
+     print("감시 중 · Ctrl+C 종료", path, "\nDB", database, flush=True)
+     with closing(sqlite3.connect(database)) as db:
+-        reader = Reader(Collector(db))
++        enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
++        reader = Reader(Collector(db, allow_fog_tooltip=enabled))
++        print("G06.1 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
++        if skip_existing:
++            try:
++                reader.start_at_end(path)
++                print("이전 로그를 건너뛰고 새 기록부터 감시합니다.", flush=True)
++            except FileNotFoundError:
++                pass
++        previous = None
+         while True:
+             try:
+                 for status in reader.poll(path):
+@@ -128,6 +140,14 @@ def watch(path, database, limit=None):
+                         print(f"{c.segment[:8]} · {c.current}턴 · 내 도시 {cities}개", flush=True)
+                     else:
+                         print(c.segment[:8], status, flush=True)
++                    report = c.last_evaluation
++                    if report:
++                        lines = report.site_diagnostics
++                        key = (c.segment, report.turn, lines)
++                        if key != previous:
++                            for line in lines:
++                                print(f"{report.turn}턴 보정 · {line}", flush=True)
++                            previous = key
+             except FileNotFoundError:
+                 pass
+             if limit is not None:
+@@ -160,21 +180,21 @@ def default_log(game):
+ 
+ def main():
+     check()
++    if "--check" in sys.argv:
++        return
+     game = documents() / "My Games" / "Sid Meier's Civilization VI"
+     log = default_log(game)
+     print("자동 선택 로그", log)
+     print("게임 폴더", game, "\n로그 파일", "발견" if log.is_file() else "대기")
+-    if "--check" in sys.argv:
+-        return
+     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
+     print("2  기존 모드로 기록 시작")
+     print("3  다른 Lua.log 경로로 기록 시작")
+-    print("4  C05 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
++    print("4  C06.1 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+     print("0  종료")
+     choice = input("번호 선택 > ").strip()
+     if choice == "4":
+         print("C01", install(game))
+-        print("C05", install(game, "VIC666Scout"))
++        print("C06.1", install(game, "VIC666Scout"))
+         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
+     elif choice == "1":
+         print(install(game), game / "Mods" / MOD)
+@@ -187,7 +207,7 @@ def main():
+         return
+     if choice != "3":
+         log = default_log(game)
+-    watch(log, Path.home() / ".vic666" / "turns.db")
++    watch(log, Path.home() / ".vic666" / "turns.db", skip_existing=choice == "4")
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/mod/VIC666Scout/UI/VIC666Scout.lua b/mod/VIC666Scout/UI/VIC666Scout.lua
+index e87b9154f75099a3c238881bfae3aa76de5c0a10..9ee07ec1047ce383ad616541251425735d2071b4 100644
+--- a/mod/VIC666Scout/UI/VIC666Scout.lua
++++ b/mod/VIC666Scout/UI/VIC666Scout.lua
+@@ -1,8 +1,18 @@
+--- Proposed read-only companion. Only visibility flags are read before IsVisible.
++-- Proposed read-only companion. For plots not IsVisible, only visibility flags and the on-screen
++-- tooltip text are read; Map.GetPlot is never called on them.
+ -- C04: tooltip stages with coordinates, point sight exit/return, pantheon UI checks.
+ -- C05: poll without a frame tick (event + clock), cursor plot by index, silent tooltip stages,
+ --      pantheon read on the chooser's own events.
+-local VERSION = "C05"
++-- C05.1 (C05 live): tooltip label must match the visible tile, pantheon reason changes are
++--      logged (closed -> chosen), fog logged only under construction text.
++-- C06: revealed fog (IsRevealed, not IsVisible) construction tooltips are read from the on-screen
++--      text only and printed as work status "fog_tooltip"; unexplored plots have no tooltip.
++-- C06.1 (C06 live, turn 19): a completed district has no "(건설 중)" text, so the fogged
++--      Stirling campus printed nothing. Completed district and wonder names are matched against
++--      GameInfo and printed as "fog_complete" / "site_complete"; hint stays construction only.
++--      Final review: any "약탈" text rejects the tooltip; every work line (fog or sight) is
++--      printed once per turn per exact array.
++local VERSION = "C06.1"
+ local last = nil
+ local function quote(name)
+     if not name then return nil end
+@@ -170,7 +180,7 @@ local function site(p, known, me, lands)
+ end
+ 
+ local hint, candidate, held = "null", nil, 0
+-local lastPantheon, lastChosen, chooserEvent, lastDetail, lastCursor
++local lastPantheon, lastChosen, chooserEvent, lastCursor
+ local function lookup(path)
+     local ok,control=pcall(function() return ContextPtr:LookUpControl(path) end)
+     if ok then return control end
+@@ -208,8 +218,113 @@ local function normalize(text)
+         :gsub("\239\187\191",""):gsub("\194\160"," "))
+ end
+ 
+--- Stages, in order: fog, missing, text_empty, no_work, parse_fail, owner_mismatch,
+--- then sampleTip adds dwell_short or matched. Fogged plots are never read.
++-- C06.1: names the tooltip prints for a completed district or wonder, from GameInfo.
++-- City centres and internal-only districts are left out.
++local workNames
++local function each(t,fn)
++    if type(t)~="table" then return end
++    local ok,it=pcall(function() return t() end)
++    if ok and type(it)=="function" then
++        for row in it do fn(row) end
++    else
++        for _,row in pairs(t) do if type(row)=="table" then fn(row) end end
++    end
++end
++local function names()
++    if workNames then return workNames end
++    workNames={}
++    local function add(row)
++        local ok,s=pcall(Locale.Lookup,row.Name)
++        if ok and type(s)=="string" and #s>0 then workNames[s]=true end
++    end
++    each(GameInfo.Districts,function(row)
++        if row.DistrictType~="DISTRICT_CITY_CENTER" and row.InternalOnly~=true and row.InternalOnly~=1 then add(row) end
++    end)
++    each(GameInfo.Buildings,function(row)
++        if row.IsWonder==true or row.IsWonder==1 then add(row) end
++    end)
++    return workNames
++end
++
++-- Work label and completion from normalized tooltip text; no logging.
++-- "<name> (건설 중)" -> false; a line that is exactly a district or wonder name -> true.
++-- Pillaged text anywhere -> nil,nil,"pillaged" (the name may sit on its own line).
++-- Two different names -> nil,nil,"multi".
++local function extractWork(text)
++    if text:find("약탈",1,true) then return nil,nil,"pillaged" end
++    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
++    if work then return work,false end
++    local set,found=names(),nil
++    for line in text:gmatch("[^\n]+") do
++        local s=line:match("^%s*(.-)%s*$")
++        if set[s] then
++            if found and found~=s then return nil,nil,"multi" end
++            found=s
++        end
++    end
++    if found then return found,true end
++end
++
++-- Work text -> quoted civ, city, label, science (number or nil) and completion.
++-- Logs the parse stage and returns nil when the text names no district or wonder.
++local function parseTip(text,x,y)
++    local work,complete,bad=extractWork(text)
++    if not work then
++        if bad then tipLog(x,y,"parse_fail",bad)
++        elseif text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
++        else tipLog(x,y,"no_work","") end
++        return
++    end
++    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
++    local a,b,c=quote(civ),quote(city),quote(work)
++    if not (a and b and c) then
++        note("format")
++        tipLog(x,y,"parse_fail",(a and b) and "label" or "owner")
++        return
++    end
++    -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
++    local science
++    for line in text:gmatch("[^\n]+") do
++        local n=line:match("^%s*%+?(%d+%.?%d*)[^%d\n]-과학%s*$") or line:match("^%s*과학%s*:?%s*%+?(%d+%.?%d*)%s*$")
++        if n then
++            if science then science=nil break end
++            science=n
++        end
++    end
++    return a,b,c,tonumber(science),complete
++end
++
++-- C06: owner id from the tooltip's civilization name, among players already met.
++-- Returns me for my own name, nil when unknown or ambiguous. No plot state is read.
++local function ownerByName(me,name)
++    local ok,mine=pcall(function() return publicName(PlayerConfigurations[me]) end)
++    if ok and mine==name then return me end
++    local dip=Players[me]:GetDiplomacy()
++    local found
++    for _,group in ipairs({PlayerManager.GetAliveMajors(),PlayerManager.GetAliveMinors()}) do
++        for _,player in ipairs(group) do
++            local id=player:GetID()
++            if id~=me and dip:HasMet(id) and not excluded(id) then
++                local good,label=pcall(function() return publicName(PlayerConfigurations[id]) end)
++                if good and label==name then
++                    if found and found~=id then return nil end
++                    found=id
++                end
++            end
++        end
++    end
++    return found
++end
++
++-- The game rewrites the tooltip text only on mouse input (PlotToolTip.RealizeNewPlotTooltipMouse);
++-- a cursor tile changed by scrolling keeps the previous tile's text. prevText is the last text
++-- sampled on a different tile.
++local tipCursor, lastText, prevText
++
++-- Stages, in order: unexplored (no tooltip), fog (no construction text), fog_stale,
++-- missing, text_empty, no_work, parse_fail, not_foreign, owner_mismatch / fog_owner_unknown,
++-- plot_mismatch, then sampleTip adds dwell_short, matched or fog_matched.
++-- Fogged plots: only IsVisible/IsRevealed and the on-screen tooltip text are read.
+ local function readTip(me)
+     tipStage="cursor"
+     local id=UI and UI.GetCursorPlotID and UI.GetCursorPlotID()
+@@ -224,12 +339,28 @@ local function readTip(me)
+     local root,ctl=tooltip()
+     local shown=root and root:IsHidden()==false
+     local raw=ctl and ctl:GetText()
+-    local hasWork=type(raw)=="string" and raw:find("(건설",1,true)~=nil
+-    if not PlayersVisibility[me]:IsVisible(x,y) then
++    if id~=tipCursor then prevText,tipCursor=lastText,id end
++    lastText=raw
++    -- Construction text, or (C06.1) a completed district or wonder name.
++    local hasWork=type(raw)=="string" and extractWork(normalize(raw))~=nil
++    local vis=PlayersVisibility[me]
++    if not vis:IsVisible(x,y) then
+         note("fog")
+         tipStage="fog"
+-        if shown and ctl then tipLog(x,y,"fog",hasWork and "work" or "") end
+-        return
++        -- Unexplored: the game shows no tooltip (PlotToolTip.ShowPlotInfo checks IsRevealed).
++        if not vis:IsRevealed(x,y) then tipStage="unexplored" return end
++        -- C05 live: one line per fogged tile under the cursor was noise; construction text only.
++        if not (shown and hasWork) then return end
++        -- C06: revealed fog. The tooltip shows the plot's current state; read only that text.
++        if raw==prevText then tipLog(x,y,"fog_stale","") return end
++        local a,b,c,science,complete=parseTip(normalize(raw),x,y)
++        if not a then return end
++        local owner=ownerByName(me,a)
++        if owner==me then tipLog(x,y,"not_foreign","own") return end
++        if not owner then tipLog(x,y,"fog_owner_unknown","") return end
++        tipStage="candidate"
++        return {value="["..a..","..b..","..c.."]",id=id,owner=owner,
++            label=c,science=science,x=x,y=y,fog=true,complete=complete}
+     end
+     local plot=Map.GetPlot(x,y)
+     local owner=plot:GetOwner()
+@@ -245,23 +376,10 @@ local function readTip(me)
+     end
+     if not ctl then note("missing") tipLog(x,y,"missing","") return end
+     if not shown then note("hidden") tipStage="hidden" return end
+-    local text=raw
+-    if type(text)~="string" or text=="" then tipLog(x,y,"text_empty","") return end
++    if type(raw)~="string" or raw=="" then tipLog(x,y,"text_empty","") return end
+     note("text")
+-    text=normalize(text)
+-    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
+-    if not work then
+-        if text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
+-        else tipLog(x,y,"no_work","") end
+-        return
+-    end
+-    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
+-    local a,b,c=quote(civ),quote(city),quote(work)
+-    if not (a and b and c) then
+-        note("format")
+-        tipLog(x,y,"parse_fail",(a and b) and "label" or "owner")
+-        return
+-    end
++    local a,b,c,science,complete=parseTip(normalize(raw),x,y)
++    if not a then return end
+     local owning=Cities.GetPlotPurchaseCity(plot)
+     local why
+     if not owning then why="nocity"
+@@ -273,18 +391,43 @@ local function readTip(me)
+         tipLog(x,y,"owner_mismatch",why)
+         return
+     end
+-    -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
+-    local science
+-    for line in text:gmatch("[^\n]+") do
+-        local n=line:match("^%s*%+?(%d+%.?%d*)[^%d\n]-과학%s*$") or line:match("^%s*과학%s*:?%s*%+?(%d+%.?%d*)%s*$")
+-        if n then
+-            if science then science=nil break end
+-            science=n
+-        end
++    -- The tooltip keeps the previous tile's text until it refreshes (C05 live: campus text
++    -- from fogged (15,25) read at the visible city centre). The visible tile must carry the label.
++    local w=plot.GetWonderType and plot:GetWonderType()
++    local d=plot.GetDistrictType and plot:GetDistrictType()
++    local row
++    if w and w>=0 then row=GameInfo.Buildings[w]
++    elseif d and d>=0 and not plot:IsCity() then row=GameInfo.Districts[d] end
++    if not row or quote(row.Name)~=c then
++        tipLog(x,y,"plot_mismatch",row and "label" or "none")
++        return
++    end
++    -- C06.1: the visible tile must also agree on completion.
++    local actual
++    if w and w>=0 then actual=plot:IsWonderComplete()
++    else
++        local ds=owning:GetDistricts()
++        actual=ds and ds:IsComplete(d,plot:GetIndex())
++    end
++    if type(actual)=="boolean" and actual~=complete then
++        tipLog(x,y,"plot_mismatch","complete")
++        return
+     end
+     tipStage="candidate"
+     return {value="["..a..","..b..","..c.."]", id=plot:GetIndex(),owner=owner,
+-        label=c,science=tonumber(science),x=x,y=y}
++        label=c,science=science,x=x,y=y,complete=complete}
++end
++
++-- Work lines already printed this turn, keyed by the exact array text
++-- (owner, x, y, label, science, status). Fog and sight lines share it.
++local workSent={}
++local function workLine(owner,x,y,label,science,status)
++    local body=string.format('[%d,%d,%d,%s,%s,"%s"]',owner,x,y,label,
++        science and tostring(science) or "null",status)
++    if workSent[body] then return end
++    workSent[body]=true
++    event('"work":'..body)
++    return true
+ end
+ 
+ -- Revalidate even on immediate event scans between UI polls.
+@@ -293,7 +436,8 @@ local function sampleTip(me,dt)
+     local ok,t=pcall(readTip,me)
+     if not ok then note("error") tipStage="error" t=nil end
+     local same=t and candidate and candidate.id==t.id and candidate.owner==t.owner
+-        and candidate.value==t.value and candidate.science==t.science
++        and candidate.value==t.value and candidate.science==t.science and candidate.fog==t.fog
++        and candidate.complete==t.complete
+     if same then
+         held=held+dt
+         t.accepted=candidate.accepted
+@@ -311,9 +455,17 @@ local function sampleTip(me,dt)
+     if t and held>=1 then
+         if not t.accepted then
+             t.accepted=true
+-            tipLog(t.x,t.y,"matched","")
++            if t.fog then
++                tipLog(t.x,t.y,"fog_matched","")
++                workLine(t.owner,t.x,t.y,t.label,t.science,t.complete and "fog_complete" or "fog_tooltip")
++            else
++                tipLog(t.x,t.y,"matched","")
++            end
+         end
+         note("matched")
++        -- hint and sites stay current-sight only; fog observations are the work line above.
++        -- A visible completed candidate returns its value for the work line; scan keeps it out of hint.
++        if t.fog then return "null" end
+         return t.value
+     end
+     return "null"
+@@ -365,12 +517,15 @@ end
+ local function pollPantheon(me)
+     local ok,value,why,chosen=pcall(pantheon,me)
+     if not ok then note("pantheon-error") value,why,chosen="null","error",nil end
+-    if value~=lastPantheon then
++    -- The reason is part of the state: Close() fires before the pantheon is founded,
++    -- so "closed" is followed by "chosen" (C05 live missed the second line).
++    local key=value=="null" and "null:"..tostring(why) or value
++    if key~=lastPantheon then
+         if lastPantheon or value~="null" then
+             if value=="null" then event('"pantheon":null,"why":"'..why..'"')
+             else event('"pantheon":'..value) end
+         end
+-        lastPantheon=value
++        lastPantheon=key
+     end
+     -- Own choice, once, when it changes after load. A save loaded with a pantheon prints nothing.
+     if chosen then
+@@ -433,25 +588,27 @@ local function scan()
+                 if hint~="null" and plot:GetIndex()==candidate.id then
+                     local status="tooltip-only"
+                     if ok and item then
+-                        status=item:find(","..candidate.label..",false]",1,true) and "site" or "conflict"
++                        local done=candidate.complete==true
++                        status=item:find(","..candidate.label..","..tostring(done).."]",1,true)
++                            and (done and "site_complete" or "site") or "conflict"
+                     end
+                     note(status)
+-                    local detail=string.format('VIC666C03|{"turn":%d,"work":[%d,%d,%d,%s,%s,"%s"]}',
+-                        turn,candidate.owner,x,y,candidate.label,tostring(candidate.science or "null"),status)
+-                    if detail~=lastDetail then print(detail) lastDetail=detail end
++                    workLine(candidate.owner,x,y,candidate.label,candidate.science,status)
+                 end
+             elseif vis:IsRevealed(x,y) then
+                 revealed = revealed + 1
+             end
+         end
+     end
+-    if hint=="null" then lastDetail=nil end
++    -- C06.1: hint keeps its C03 meaning, a foreign construction under the cursor.
++    local hintOut=hint
++    if hint~="null" and candidate and candidate.complete then hintOut="null" end
+     publishChanges(turn,changes,visibleNow)
+     local rows={}
+     for _,v in pairs(lands) do table.insert(rows,v) end
+     table.sort(rows)
+     local line = string.format('VIC666S|{"v":2,"turn":%d,"visible":%d,"revealed":%d,"contacts":[%s],"sites":[%s],"lands":[%s],"points":[%s],"hint":%s}',
+-        turn,visible,revealed,table.concat(contacts,","),table.concat(sites,","),table.concat(rows,","),table.concat(points,","),hint)
++        turn,visible,revealed,table.concat(contacts,","),table.concat(sites,","),table.concat(rows,","),table.concat(points,","),hintOut)
+     if line ~= last then print(line) last = line end
+     pollPantheon(me)
+ end
+@@ -509,7 +666,8 @@ local function update(dt)
+     if pending then refresh() end
+ end
+ local function beginTurn()
+-    reported,tipSeen,candidate,held,hint,elapsed,lastDetail,lastCursor={},{},nil,0,"null",0,nil,nil
++    reported,tipSeen,candidate,held,hint,elapsed,lastCursor={},{},nil,0,"null",0,nil
++    workSent={}
+     refresh()
+ end
+ Events.LoadScreenClose.Add(function()
+diff --git a/src/c03_adapter.py b/src/c03_adapter.py
+index 246ee2efe7530da0d7589e735d31312dcd45e40a..94def1debf52c9495032e72643525b7c58e4b9f9 100644
+--- a/src/c03_adapter.py
++++ b/src/c03_adapter.py
+@@ -8,6 +8,8 @@ G01/G02 scoring engine without rewriting evaluation logic.
+ 
+ from __future__ import annotations
+ 
++import math
++from site_tracker import SiteObservationTracker, canonical, FOG
+ from dataclasses import dataclass
+ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+ 
+@@ -17,6 +19,7 @@ from evaluator import (
+     ChoiceCandidate,
+     EvaluatedChoice,
+     ObservationFact,
++    deduplicate_facts,
+     PantheonResult,
+     TribalVillageObservation,
+     evaluate_barbarian_outposts,
+@@ -42,18 +45,6 @@ PANTHEON_NAME_TO_ID: Dict[str, str] = {
+     "god_of_the_sea": "god_of_the_sea",
+ }
+ 
+-DISTRICT_KO_TO_KEY: Dict[str, str] = {
+-    "캠퍼스": "CAMPUS",
+-    "CAMPUS": "CAMPUS",
+-    "주둔지": "ENCAMPMENT",
+-    "ENCAMPMENT": "ENCAMPMENT",
+-    "성지": "HOLY_SITE",
+-    "HOLY_SITE": "HOLY_SITE",
+-    "극장가": "THEATER_SQUARE",
+-    "THEATER_SQUARE": "THEATER_SQUARE",
+-}
+-
+-
+ @dataclass(frozen=True)
+ class C03ReplayReport:
+     """Structured recommendation output for a single C03/C04 observation snapshot."""
+@@ -69,6 +60,8 @@ class C03ReplayReport:
+     chosen_pantheon: Optional[Tuple[int, str]] = None
+     pantheon_why: Optional[str] = None
+     tip_diagnostics: Tuple[str, ...] = ()
++    observations: Tuple[ObservationFact, ...] = ()
++    site_diagnostics: Tuple[str, ...] = ()
+ 
+ 
+ def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
+@@ -81,58 +74,72 @@ def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
+     return merged
+ 
+ 
+-def _extract_work_updates(
+-    snapshot: Mapping[str, Any],
+-) -> Tuple[Dict[Tuple[int, int], float], Dict[str, float], List[str]]:
+-    """Parse C04 `work` and `tip` events from snapshot.
+-
+-    Supports both:
+-    - C04 raw line payload: {"turn": T, "work": ["캠퍼스", 1, "site"], "coord": [15, 25]}
+-    - Structured dict payload: {"work": {"district": "CAMPUS", "science": 1, "coord": [15, 25]}}
+-    """
+-    coord_science: Dict[Tuple[int, int], float] = {}
+-    district_science: Dict[str, float] = {}
+-    tip_diagnostics: List[str] = []
+-
++def _snapshot_tracker(snapshot, allow_fog):
++    """Replay standalone G04–G06.1 snapshots using the same resolver as the live collector."""
++    tracker = SiteObservationTracker(own_id=snapshot.get("own_id"))
++    turn = snapshot["turn"]
++    met = {str(c["civ_id"]) for c in snapshot.get("contacts", ()) if c.get("official_met")}
++    met.update(map(str, snapshot.get("met_minors", ())))
++    sites, pending = [], []
++    for site in snapshot.get("sites", ()):
++        last = site.get("last_seen_turn", turn)
++        if last > turn:
++            continue
++        name, owner, pos = site["district"], site["owner"], tuple(site["coord"])
++        state = site.get("status", "under_construction")
++        if state == "completed":
++            state = "complete"
++        source = site.get("source_type", "direct_vision")
++        kind = site.get("kind", "wonder" if canonical(name) == "PYRAMIDS" else "district")
++        if source in FOG and (not allow_fog or str(owner) not in met):
++            continue
++        if source == "direct_vision" and last == turn:
++            sites.append([owner, *pos, kind, name, state == "complete"])
++            tracker.visible.add(pos)
++        if tracker.observe(last, owner, pos, name, kind, state, source, site.get("work_science")):
++            rec = tracker.records[(*pos, kind, canonical(name))]
++            rec.first_seen_turn = min(rec.first_seen_turn, site.get("first_seen_turn", last))
+     for ev in _iter_c03_events(snapshot):
+-        if "tip" in ev and isinstance(ev["tip"], (list, tuple)) and len(ev["tip"]) >= 3:
+-            tip = ev["tip"]
+-            detail = f" ({tip[3]})" if len(tip) >= 4 and tip[3] else ""
+-            tip_diagnostics.append(f"tip({tip[0]},{tip[1]}): {tip[2]}{detail}")
+-
+-        if "work" not in ev or ev["work"] is None:
++        work = ev.get("work")
++        if not work:
++            continue
++        observed = ev.get("turn", turn)
++        if isinstance(work, Mapping):
++            observed = ev.get("turn", work.get("observed_turn", turn))
++            name = work.get("district")
++            pos = work.get("coord", ev.get("coord"))
++            status = work.get("status", work.get("source_type", "site"))
++            if "owner" in work and pos:
++                work = [work["owner"], *pos, name, work.get("science"), status]
++            elif status == "site":
++                work = [name, work.get("science"), status]
++            else:
++                continue
++        else:
++            pos = ev.get("coord")
++        if not isinstance(work, (list, tuple)) or type(observed) is not int or not 0 <= observed <= turn:
+             continue
+-        work_val = ev["work"]
+-        sci: Optional[float] = None
+-        district_key = ""
+-        coord: Optional[Tuple[int, int]] = None
+-
+-        if isinstance(work_val, (list, tuple)) and len(work_val) >= 2:
+-            raw_dist = str(work_val[0])
+-            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+-            sci = float(work_val[1])
+-            if "coord" in ev and isinstance(ev["coord"], (list, tuple)) and len(ev["coord"]) == 2:
+-                coord = (int(ev["coord"][0]), int(ev["coord"][1]))
+-        elif isinstance(work_val, Mapping):
+-            raw_dist = str(work_val.get("district", ""))
+-            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+-            if work_val.get("science") is not None:
+-                sci = float(work_val["science"])
+-            raw_coord = work_val.get("coord") or ev.get("coord")
+-            if isinstance(raw_coord, (list, tuple)) and len(raw_coord) == 2:
+-                coord = (int(raw_coord[0]), int(raw_coord[1]))
+-
+-        if sci is not None:
+-            if coord is not None:
+-                coord_science[coord] = sci
+-            elif district_key:
+-                district_science[district_key] = sci
+-
+-    return coord_science, district_science, tip_diagnostics
++        if len(work) in (2, 3) and (len(work) == 2 or work[2] == "site"):
++            matched = [s for s in sites if not s[5] and canonical(s[4]) == canonical(work[0])
++                       and (pos is None or tuple(s[1:3]) == tuple(pos))]
++            if len(matched) != 1:
++                continue
++            work = [*matched[0][:3], work[0], work[1], "site"]
++        if len(work) != 6 or (work[5] not in FOG and observed != turn):
++            continue
++        if work[4] is not None and (type(work[4]) not in (int, float) or not math.isfinite(work[4])):
++            continue
++        pending.append((observed, work))
++    for observed, work in sorted(pending, key=lambda row: row[0]):
++        tracker.ingest_c06_work(observed, work, met, sites, allow_fog)
++    for notice in snapshot.get("wonder_notices", ()):
++        if 0 <= notice["turn"] <= turn:
++            tracker.public_wonder(notice["turn"], notice["name"])
++    return tracker
+ 
+ 
+ def adapt_c03_sites_to_facts(
+-    snapshot: Mapping[str, Any],
++    snapshot: Mapping[str, Any], *, allow_fog_tooltip=True, tracker=None, site_lines=None,
+ ) -> Tuple[List[ObservationFact], List[str], List[str]]:
+     """Convert C03/C04 foreign sites, diplomacy, and `work` events into G01 ObservationFacts."""
+     validate_no_forbidden_keys(snapshot)
+@@ -140,7 +147,12 @@ def adapt_c03_sites_to_facts(
+     facts: List[ObservationFact] = []
+     uncertainties: List[str] = []
+ 
+-    coord_science, district_science, tip_diagnostics = _extract_work_updates(snapshot)
++    tip_diagnostics = []
++    for event in _iter_c03_events(snapshot):
++        tip = event.get("tip")
++        if isinstance(tip, (tuple, list)) and len(tip) >= 3:
++            detail = f" ({tip[3]})" if len(tip) >= 4 and tip[3] else ""
++            tip_diagnostics.append(f"tip({tip[0]},{tip[1]}): {tip[2]}{detail}")
+ 
+     for contact in snapshot.get("contacts", ()):
+         civ_id = str(contact["civ_id"])
+@@ -160,47 +172,14 @@ def adapt_c03_sites_to_facts(
+                 f"{civ_id} 영토 관측됨(공식 조우 전 - 외교·유레카 보정 미적용)"
+             )
+ 
+-    for site in snapshot.get("sites", ()):
+-        owner = str(site.get("owner", "unknown"))
+-        if owner == "self":
+-            continue
+-        district = str(site["district"]).upper()
+-        status = str(site.get("status", "under_construction"))
+-        coord = (int(site["coord"][0]), int(site["coord"][1]))
+-        src = str(site.get("source_type", "direct_vision"))
+-        first_t = int(site.get("first_seen_turn", turn))
+-        last_t = int(site.get("last_seen_turn", turn))
+-
+-        work_science = site.get("work_science")
+-        if work_science is None:
+-            if coord in coord_science:
+-                work_science = coord_science[coord]
+-            elif district in district_science:
+-                work_science = district_science[district]
+-
+-        modifiers: Dict[str, float] = {}
+-        if district == "CAMPUS":
+-            sci_bonus = float(work_science) if work_science is not None else 0.0
+-            modifiers = {"archer": 4.0, "writing": 3.0 + sci_bonus}
+-        elif district == "ENCAMPMENT":
+-            modifiers = {"archer": -6.0, "settler": 8.0}
+-
+-        facts.append(
+-            ObservationFact(
+-                entity_id=f"{owner}:{coord[0]},{coord[1]}",
+-                fact_key=f"district:{district}:{status}",
+-                source_type=src,
+-                first_seen_turn=first_t,
+-                last_seen_turn=last_t,
+-                modifiers=modifiers,
+-            )
+-        )
+-        if work_science is None:
+-            uncertainties.append(
+-                f"{owner} {district} {coord} 공사 확인(툴팁 과학/진행률 미수집 - 다음 관측에서 완공 여부 확인 필요)"
+-            )
+-
+-    return facts, uncertainties, tip_diagnostics
++    tracker = tracker or _snapshot_tracker(snapshot, allow_fog_tooltip)
++    observations, warnings, fog, other = tracker.evaluate(turn, allow_fog_tooltip)
++    facts.extend(observations)
++    uncertainties.extend(warnings)
++    tip_diagnostics.extend(fog)
++    if site_lines is not None:
++        site_lines.extend(fog + other)
++    return deduplicate_facts(facts), uncertainties, tip_diagnostics
+ 
+ 
+ def _parse_c04_point_events(
+@@ -404,6 +383,8 @@ def _parse_c04_pantheon_events(
+ def evaluate_c03_snapshot(
+     snapshot: Mapping[str, Any],
+     *,
++    allow_fog_tooltip: bool = True,
++    tracker=None,
+     speed: str = "online",
+     difficulty: str = "emperor",
+     goal: str = "domination",
+@@ -414,7 +395,9 @@ def evaluate_c03_snapshot(
+     validate_no_forbidden_keys(snapshot)
+     turn = int(snapshot["turn"])
+ 
+-    facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(snapshot)
++    site_lines = []
++    facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(
++        snapshot, allow_fog_tooltip=allow_fog_tooltip, tracker=tracker, site_lines=site_lines)
+     villages, village_uncertainties = adapt_c03_villages(snapshot)
+     outposts, loose_units = adapt_c03_outposts(snapshot)
+     uncertainties = list(site_uncertainties) + list(village_uncertainties)
+@@ -505,4 +488,6 @@ def evaluate_c03_snapshot(
+         chosen_pantheon=chosen_pantheon,
+         pantheon_why=ev_why,
+         tip_diagnostics=tuple(tip_diagnostics),
++        observations=tuple(facts),
++        site_diagnostics=tuple(site_lines),
+     )
+\ No newline at end of file
+diff --git a/src/evaluator.py b/src/evaluator.py
+index aaff686e37a2325ede6a93a0c43a90959526e6be..ba9b035af6a7d491b1c3a857349da940d9ab3ace 100644
+--- a/src/evaluator.py
++++ b/src/evaluator.py
+@@ -8,7 +8,7 @@ evaluation tables. Strictly enforces public-observation-only inputs.
+ from __future__ import annotations
+ 
+ import math
+-from dataclasses import dataclass, field
++from dataclasses import dataclass, field, replace
+ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+ 
+ SPEED_MULTIPLIERS: Dict[str, float] = {
+@@ -25,7 +25,11 @@ DIFFICULTY_MULTIPLIERS: Dict[str, Dict[str, float]] = {
+ DEFAULT_BOOST_RATIO: float = 0.40
+ 
+ NO_DECAY_SOURCES = frozenset({"self", "public_notice"})
+-VALID_SOURCES = frozenset({"self", "public_notice", "direct_vision", "stale_memory"})
++SOURCE_PRIORITY = {"self": 4, "public_notice": 4, "direct_vision": 3,
++                   "fog_tooltip": 2, "fog_complete": 2, "stale_memory": 1}
++VALID_SOURCES = frozenset(SOURCE_PRIORITY)
++FOG_TOOLTIP_INITIAL_CONFIDENCE = 0.85
++FOG_TOOLTIP_MAX_ABS_DELTA = 8.50
+ 
+ # Keys that must never enter observation or evaluation payloads.
+ FORBIDDEN_PRIVATE_KEYS = frozenset(
+@@ -98,6 +102,7 @@ def decay_factor(
+ 
+     - self / public_notice: confirmed persistent state, no decay (1.00)
+     - direct_vision: currently visible in this turn, dt = 0 (1.00)
++    - fog_tooltip: linear decay max(0.20, 0.85 - 0.10 * dt)
+     - stale_memory: linear decay max(0.20, 1.00 - 0.10 * dt)
+     """
+     if source_type not in VALID_SOURCES:
+@@ -105,7 +110,8 @@ def decay_factor(
+     if source_type in NO_DECAY_SOURCES or source_type == "direct_vision":
+         return 1.00
+     dt = max(0, current_turn - last_seen_turn)
+-    return max(floor, round(1.00 - decay_per_turn * dt, 2))
++    initial = FOG_TOOLTIP_INITIAL_CONFIDENCE if source_type == "fog_tooltip" else 1.00
++    return max(floor, round(initial - decay_per_turn * dt, 2))
+ 
+ 
+ @dataclass(frozen=True)
+@@ -120,6 +126,14 @@ class ObservationFact:
+     status: str = "active"
+     modifiers: Mapping[str, float] = field(default_factory=dict)
+     invalidates: Tuple[str, ...] = field(default_factory=tuple)
++    slot_key: Optional[tuple] = None
++    construction_status: Optional[str] = None
++    science_bonus: float = 0.
++    science_turn: Optional[int] = None
++    science_source: Optional[str] = None
++    direct_complete_turn: Optional[int] = None
++    completed_seen_turn: Optional[int] = None
++    completed_turn: Optional[int] = None
+ 
+ 
+ def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]:
+@@ -128,26 +142,22 @@ def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]
+     Preserves earliest first_seen_turn and keeps the latest last_seen_turn/status
+     so repeated sightings never double-count modifiers.
+     """
+-    merged: Dict[Tuple[str, str], ObservationFact] = {}
++    def rank(item):
++        return (item.source_type in NO_DECAY_SOURCES, item.last_seen_turn,
++                SOURCE_PRIORITY[item.source_type])
++
++    merged: Dict[tuple, ObservationFact] = {}
+     for fact in facts:
+         if fact.source_type not in VALID_SOURCES:
+             raise ValueError(f"Unsupported source_type: {fact.source_type}")
+-        key = (fact.entity_id, fact.fact_key)
++        key = fact.slot_key or (fact.entity_id, fact.fact_key)
+         if key not in merged:
+             merged[key] = fact
+         else:
+             prev = merged[key]
+-            if fact.last_seen_turn >= prev.last_seen_turn:
+-                merged[key] = ObservationFact(
+-                    entity_id=fact.entity_id,
+-                    fact_key=fact.fact_key,
+-                    source_type=fact.source_type,
+-                    first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn),
+-                    last_seen_turn=fact.last_seen_turn,
+-                    status=fact.status,
+-                    modifiers=fact.modifiers,
+-                    invalidates=fact.invalidates,
+-                )
++            best = max((fact, prev), key=rank)
++            merged[key] = (best if prev.entity_id != fact.entity_id else
++                           replace(best, first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn)))
+     return list(merged.values())
+ 
+ 
+@@ -204,6 +214,47 @@ def compute_effective_turns(
+     return max(1, math.ceil(remaining / yield_eff))
+ 
+ 
++FOG_SOURCES = ("fog_tooltip", "fog_complete")
++
++
++def confidences(fact, turn):
++    """Return independent confidence for the construction state and displayed yield."""
++    def decay(start, last, rate, floor):
++        return max(floor, round(start - rate * max(0, turn - last), 2))
++
++    source = fact.source_type
++    initial = .85 if source in FOG_SOURCES else 1.
++    if source in NO_DECAY_SOURCES:
++        base = 1.
++    elif fact.construction_status == "complete" or source == "fog_complete":
++        base = decay(initial, fact.last_seen_turn, .03, .40 if source in FOG_SOURCES else .50)
++        if fact.direct_complete_turn is not None:
++            base = max(base, decay(1., fact.direct_complete_turn, .03, .50))
++    elif fact.construction_status == "pillaged":
++        base = decay(initial, fact.last_seen_turn, .15, .20)
++    else:
++        base = decay_factor(source, turn, fact.last_seen_turn)
++    science = 0.
++    if fact.science_turn is not None and fact.science_turn <= turn:
++        science = decay(.85 if fact.science_source in FOG_SOURCES else 1.,
++                        fact.science_turn, .10, .20)
++    return base, science
++
++
++def weighted_modifier(fact: ObservationFact, choice_id: str, current_turn: int) -> float:
++    """Return the observation delta before production time and difficulty."""
++    if fact.last_seen_turn > current_turn or fact.status != "active":
++        return 0.
++    base, science = confidences(fact, current_turn)
++    weight = fact.modifiers.get(choice_id, 0.)
++    bonus = fact.science_bonus if choice_id == "writing" and fact.construction_status == "complete" else 0.
++    value = (weight - bonus) * base + bonus * science
++    if fact.source_type in FOG_SOURCES:
++        limit = FOG_TOOLTIP_MAX_ABS_DELTA
++        value = max(-limit, min(limit, value))
++    return round(value, 2) if fact.slot_key else value
++
++
+ def evaluate_early_choices(
+     *,
+     current_turn: int,
+@@ -211,6 +262,7 @@ def evaluate_early_choices(
+     difficulty: str,
+     candidates: Sequence[ChoiceCandidate],
+     observations: Sequence[ObservationFact] = (),
++    allow_fog_tooltip: bool = True,
+ ) -> List[EvaluatedChoice]:
+     """Evaluate and rank G01 early-game choices using deduplicated observations."""
+     if difficulty not in DIFFICULTY_MULTIPLIERS:
+@@ -218,7 +270,10 @@ def evaluate_early_choices(
+     if speed not in SPEED_MULTIPLIERS:
+         raise ValueError(f"Unsupported speed: {speed}")
+ 
+-    deduped = deduplicate_facts(observations)
++    deduped = deduplicate_facts([
++        f for f in observations if f.last_seen_turn <= current_turn
++        and (allow_fog_tooltip or f.source_type not in FOG_SOURCES)
++    ])
+     results: List[EvaluatedChoice] = []
+ 
+     for cand in candidates:
+@@ -242,18 +297,19 @@ def evaluate_early_choices(
+         ]
+ 
+         for fact in deduped:
+-            if cand.choice_id in fact.invalidates:
++            if (cand.choice_id in fact.invalidates and
++                    (fact.source_type not in FOG_SOURCES or fact.direct_complete_turn is not None)):
+                 feasible = False
+                 reasons.append(
+                     f"공개 근거({fact.fact_key})로 실행 불가 처리(A_feas=0)"
+                 )
+             if cand.choice_id in fact.modifiers and fact.status == "active":
+-                r = decay_factor(fact.source_type, current_turn, fact.last_seen_turn)
++                r, _ = confidences(fact, current_turn)
+                 w_k = fact.modifiers[cand.choice_id]
+-                contrib = w_k * r
++                contrib = weighted_modifier(fact, cand.choice_id, current_turn)
+                 delta_v += contrib
+                 reasons.append(
+-                    f"{fact.fact_key}({fact.source_type}, r={r:.2f}): {w_k:+.2f}*{r:.2f}={contrib:+.2f}"
++                    f"{fact.fact_key}({fact.source_type}, r={r:.2f}): 기본 {w_k:+.2f}, 반영 {contrib:+.2f}"
+                 )
+ 
+         if not feasible:
+diff --git a/src/site_tracker.py b/src/site_tracker.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3803b635437d5a14f95b4e11c12eff078a899c8
+--- /dev/null
++++ b/src/site_tracker.py
+@@ -0,0 +1,233 @@
++"""G06.1 public observations. Each tracker belongs to exactly one game segment."""
++from dataclasses import dataclass
++from typing import Optional
++
++from evaluator import ObservationFact, weighted_modifier, confidences
++
++FOG = ("fog_tooltip", "fog_complete")
++DIRECT = ("site", "site_complete")
++NAMES = {"캠퍼스": "CAMPUS", "주둔지": "ENCAMPMENT", "피라미드": "PYRAMIDS",
++         "성지": "HOLY_SITE", "극장가": "THEATER_SQUARE"}
++WEIGHTS = {
++    ("CAMPUS", "under_construction"): {"archer": 4., "writing": 3.},
++    ("CAMPUS", "complete"): {"archer": 2., "settler": 1.5, "writing": 4.5},
++    ("CAMPUS", "pillaged"): {"archer": 1., "writing": 1.},
++    ("ENCAMPMENT", "under_construction"): {"archer": -6., "settler": 8.},
++    ("ENCAMPMENT", "complete"): {"archer": -9., "settler": 9.},
++    ("ENCAMPMENT", "pillaged"): {"archer": -2., "settler": 3.},
++    ("WONDER", "under_construction"): {"archer": 6.},
++    ("WONDER", "complete"): {"archer": 3.},
++}
++LABELS = {"archer": "궁수", "settler": "개척자", "writing": "문자", "pyramids": "피라미드"}
++UNSET = object()
++
++
++def canonical(name):
++    return NAMES.get(name, name.upper())
++
++
++def science_weight(value, state):
++    if value is None or state == "pillaged":
++        return 0.
++    value = max(0., float(value))
++    return min(5.5, .5 + value) if state == "complete" else min(4.5, value)
++
++
++@dataclass
++class Record:
++    coord: tuple
++    kind: str
++    name: str
++    owner: str
++    state: str
++    origin: str
++    first_seen_turn: int
++    last_seen_turn: int
++    last_direct_turn: Optional[int] = None
++    last_direct_uc_turn: Optional[int] = None
++    completed_turn: Optional[int] = None
++    completed_seen_turn: Optional[int] = None
++    science: Optional[float] = None
++    science_turn: Optional[int] = None
++    science_source: Optional[str] = None
++    duplicate_count: int = 0
++
++    @property
++    def observed_turn(self):
++        return self.last_seen_turn
++
++    @property
++    def slot_key(self):
++        return (*self.coord, self.kind, canonical(self.name))
++
++    def as_fact(self, turn, visible):
++        x, y, kind, name = self.slot_key
++        source = self.origin
++        if source == "direct_vision" and (not visible or self.last_seen_turn < turn):
++            source = "stale_memory"
++        target = "WONDER" if kind == "wonder" else name
++        mods = WEIGHTS.get((target, self.state), {}).copy()
++        bonus = 0.
++        invalidates = ()
++        if target == "CAMPUS":
++            bonus = science_weight(self.science, self.state)
++            mods["writing"] += bonus
++        if kind == "wonder":
++            candidate = name.lower()
++            if x is None:
++                mods.pop("archer", None)
++            if self.state == "complete" and (self.last_direct_turn is not None or source == "public_notice"):
++                invalidates = (candidate,)
++            elif self.state != "pillaged":
++                mods[candidate] = -66.
++        return ObservationFact(
++            f"{self.owner}:{x},{y}", f"{kind}:{name}", source,
++            self.first_seen_turn, self.last_seen_turn, modifiers=mods, invalidates=invalidates,
++            slot_key=self.slot_key, construction_status=self.state, science_bonus=bonus,
++            science_turn=self.science_turn, science_source=self.science_source,
++            direct_complete_turn=self.last_direct_turn if self.state == "complete" else None,
++            completed_seen_turn=self.completed_seen_turn, completed_turn=self.completed_turn)
++
++
++class SiteObservationTracker:
++    def __init__(self, own_id=0):
++        self.own_id = str(own_id)
++        self.records = {}
++        self.archived = []
++        self.conflicts = []
++        self.visible = set()
++        self.seen_work = set()
++
++    def observe(self, turn, owner, coord, name, kind, state, source, science=UNSET):
++        owner, coord = str(owner), tuple(coord)
++        key = (*coord, kind, canonical(name))
++        # Unknown fog labels carry no kind-specific score. Resolve only on direct evidence.
++        anonymous = (*coord, "unknown", key[3])
++        if kind != "unknown" and anonymous in self.records:
++            prior = self.records.pop(anonymous)
++            prior.kind = kind
++            self.records[key] = prior
++        rec = self.records.get(key)
++        if rec and turn < rec.last_seen_turn:
++            if owner == rec.owner:
++                rec.first_seen_turn = min(turn, rec.first_seen_turn)
++            return False
++        if rec and (rec.origin == "public_notice" or
++                    (source in FOG and rec.last_direct_turn == turn)):
++            return False
++        if rec and owner != rec.owner:
++            self.archived.append(self.records.pop(key))
++            rec = None
++        if owner in ("self", self.own_id):
++            return False
++        if rec and rec.completed_seen_turn is not None and state == "under_construction":
++            self.conflicts.append((turn, key, "완공 후 건설 중 역행 무시"))
++            return False
++        if not rec:
++            rec = self.records[key] = Record(coord, kind, name, owner, state, source, turn, turn)
++        if rec.state != state or (rec.origin in FOG and source == "direct_vision"):
++            # Never carry an estimated adjacency yield into a completed district.
++            rec.science = rec.science_turn = rec.science_source = None
++            if rec.state != state:
++                rec.last_direct_turn = None
++        if state == "complete":
++            if rec.completed_seen_turn is None:
++                rec.completed_seen_turn = turn
++            if source == "public_notice" or (source == "direct_vision" and rec.last_direct_uc_turn == turn - 1):
++                rec.completed_turn = turn
++        if source == "direct_vision":
++            rec.last_direct_turn = turn
++            if state == "under_construction":
++                rec.last_direct_uc_turn = turn
++        rec.state, rec.origin, rec.last_seen_turn = state, source, turn
++        if science is not UNSET:
++            rec.science = science
++            rec.science_turn = turn if science is not None else None
++            rec.science_source = source if science is not None else None
++        return True
++
++    def retire_own_tile(self, turn, coord):
++        for key, rec in list(self.records.items()):
++            if rec.coord == coord and rec.last_seen_turn <= turn:
++                self.archived.append(self.records.pop(key))
++
++    def note_older(self, turn, work):
++        owner, x, y, name, _, _ = work
++        for rec in self.records.values():
++            if (rec.coord == (x, y) and rec.owner == str(owner)
++                    and canonical(rec.name) == canonical(name) and turn < rec.last_seen_turn):
++                rec.first_seen_turn = min(turn, rec.first_seen_turn)
++
++    def ingest_c06_work(self, turn, work, contacts, sites, allow_fog=True):
++        owner, x, y, name, science, status = work
++        if status in FOG:
++            if not allow_fog or str(owner) not in contacts:
++                return False
++            target = canonical(name)
++            kind = "district" if target in NAMES.values() else "unknown"
++            if target == "PYRAMIDS":
++                kind = "wonder"
++            for key in self.records:
++                if key[:2] == (x, y) and key[3] == canonical(name):
++                    kind = key[2]
++                    break
++            source = status
++        elif status in DIRECT:
++            match = next((s for s in sites if str(s[0]) == str(owner) and tuple(s[1:3]) == (x, y)
++                          and canonical(s[4]) == canonical(name)
++                          and s[5] == (status == "site_complete")), None)
++            if not match:
++                return False
++            kind, source = match[3], "direct_vision"
++        else:
++            return False
++        identity = (turn, *work)
++        if identity in self.seen_work:
++            rec = self.records.get((x, y, kind, canonical(name)))
++            if rec:
++                rec.duplicate_count += 1
++            return False
++        self.seen_work.add(identity)
++        state = "complete" if status.endswith("_complete") else "under_construction"
++        return self.observe(turn, owner, (x, y), name, kind, state, source, science)
++
++    def sample(self, turn, sites):
++        self.visible = {(s[1], s[2]) for s in sites}
++        for owner, x, y, kind, name, done in sites:
++            for key, old in list(self.records.items()):
++                if old.coord == (x, y) and key[3] != canonical(name) and old.last_seen_turn <= turn:
++                    self.archived.append(self.records.pop(key))
++            self.observe(turn, owner, (x, y), name, kind,
++                         "complete" if done else "under_construction", "direct_vision")
++
++    def public_wonder(self, turn, name):
++        existing = next((r for r in self.records.values()
++                         if r.kind == "wonder" and canonical(r.name) == canonical(name)), None)
++        self.observe(turn, existing.owner if existing else "public",
++                     existing.coord if existing else (None, None), name,
++                     "wonder", "complete", "public_notice")
++
++    def evaluate(self, turn, allow_fog=True):
++        facts, warnings, fog_lines, other_lines = [], [], [], []
++        for rec in self.records.values():
++            if rec.last_seen_turn > turn or (rec.origin in FOG and not allow_fog):
++                continue
++            fact = rec.as_fact(turn, rec.coord in self.visible)
++            facts.append(fact)
++            rf, ry = confidences(fact, turn)
++            state = {"complete": "완공", "under_construction": "건설 중", "pillaged": "약탈"}[rec.state]
++            source = {"direct_vision": "직접 시야", "stale_memory": "과거 관측",
++                      "public_notice": "공개 알림"}.get(fact.source_type, "안개 툴팁")
++            if rec.science is None and canonical(rec.name) == "CAMPUS":
++                reason = "표시 산출량 확인 필요" if rec.state == "complete" else "완공 여부 확인 필요"
++                warnings.append(f"{rec.coord} 과학 미확인 · {reason}")
++            bonuses = [f"{LABELS.get(k, k)} {weighted_modifier(fact, k, turn):+.2f}" for k in fact.modifiers]
++            bonuses.extend(f"{LABELS.get(k, k)} 제외" for k in fact.invalidates)
++            science = rec.science if rec.science is not None else "미확인"
++            label = "예상" if rec.state == "under_construction" else "표시"
++            line = (f"{source} {rec.last_seen_turn}턴 · {rec.coord} {rec.name} {state} · "
++                    f"{label} 과학 {science} · 사실 신뢰도 {rf:.2f} / 과학 {ry:.2f} · "
++                    + (", ".join(bonuses) or "보정 규칙 없음"))
++            (fog_lines if rec.origin in FOG else other_lines).append(line)
++        warnings.extend(f"{t}턴 {key[:2]} {reason}" for t, key, reason in self.conflicts)
++        return facts, warnings, fog_lines, other_lines
+diff --git a/test_t06.py b/test_t06.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..94f9fb49fa68ba5fa9e21497b9bd890b6d817b58
+--- /dev/null
++++ b/test_t06.py
+@@ -0,0 +1,145 @@
++import hashlib
++import json
++import sqlite3
++import unittest
++from pathlib import Path
++
++import scout
++from collector import Collector
++
++
++class FogTests(unittest.TestCase):
++    def setUp(self):
++        db = sqlite3.connect(":memory:")
++        self.addCleanup(db.close)
++        self.c = Collector(db)
++
++    def sample(self, turn, sites=()):
++        data = dict(v=2, turn=turn, visible=10, revealed=20, contacts=[[7, "major", "스코틀랜드"]],
++                    lands=[], hint=None, points=[], sites=sites)
++        self.assertNotIn("거부", self.c.feed(scout.PREFIX + json.dumps(data).encode()))
++        return self.c.last_evaluation.tip_diagnostics
++
++    def observe(self, turn, science=1):
++        data = dict(turn=turn, work=[7, 15, 25, "캠퍼스", science, "fog_tooltip"])
++        return self.c.feed(b"VIC666C03|" + json.dumps(data).encode())
++
++    def test_memory(self):
++        self.sample(15)
++        self.observe(15)
++        self.observe(15)
++        diagnostics = self.sample(16)
++        self.assertEqual(len(diagnostics), 1)
++        self.assertIn("15턴", diagnostics[0])
++        self.assertIn("과학 1", diagnostics[0])
++        self.observe(14, 9)
++        self.assertIn("0.75", diagnostics[0])
++        later, = self.sample(17)
++        self.assertIn("15턴", later)
++        self.assertIn("과학 1", later)
++        self.assertIn("0.65", later)
++        self.assertIn("궁수 +2.60", later)
++        self.c.reset()
++        self.assertFalse(self.sample(18))
++
++    def test_direct_replaces_fog(self):
++        self.observe(15)
++        self.assertTrue(self.sample(15))
++        self.assertFalse(self.sample(16, [[7, 15, 25, "district", "캠퍼스", False]]))
++        self.assertFalse(self.sample(17))
++
++    def test_bad_science(self):
++        self.assertIn("오류", self.observe(15, float("nan")))
++        self.assertFalse(self.sample(16))
++
++    def test_c061_original(self):
++        lua = Path(__file__).parent / "mod/VIC666Scout/UI/VIC666Scout.lua"
++        self.assertEqual(hashlib.sha256(lua.read_bytes()).hexdigest(),
++                         "03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8")
++
++    def test_event_before_sample_unknown_and_future(self):
++        self.observe(16)
++        self.assertFalse(self.sample(15))
++        self.assertTrue(self.sample(16))
++        unknown = dict(turn=16, work=[8, 1, 1, "캠퍼스", 5, "fog_tooltip"])
++        self.assertIn("제외", self.c.feed(b"VIC666C03|" + json.dumps(unknown).encode()))
++        self.assertNotIn((1, 1), self.c.fog_work)
++        self.assertFalse(self.c.evaluate_latest(allow_fog_tooltip=False).tip_diagnostics)
++
++    def test_promotion_and_refresh(self):
++        def campus():
++            fact, = [f for f in self.c.last_evaluation.observations if f.entity_id == "7:15,25"]
++            return fact
++
++        self.sample(16)
++        self.observe(16)
++        self.assertEqual(campus().modifiers["writing"], 4)
++        self.assertEqual(campus().source_type, "fog_tooltip")
++        saved, = self.c.db.execute("SELECT sample FROM scout").fetchone()
++        self.assertEqual(json.loads(saved)["sites"], [])
++        self.assertIsNone(json.loads(saved)["hint"])
++        self.sample(18, [[7, 15, 25, "district", "캠퍼스", False]])
++        self.observe(18, 7)
++        self.assertEqual(campus().source_type, "direct_vision")
++        self.assertEqual(campus().first_seen_turn, 16)
++        self.assertEqual(campus().modifiers["writing"], 3)
++        self.sample(19)
++        self.assertEqual(campus().source_type, "stale_memory")
++        self.observe(19, 2)
++        self.assertEqual(campus().source_type, "fog_tooltip")
++        self.assertEqual(campus().last_seen_turn, 19)
++        self.assertEqual(campus().modifiers["writing"], 5)
++
++    def test_fog_tip_messages(self):
++        for code, meaning in [("plot_mismatch", "불일치"), ("not_foreign", "상대 공사 아님"),
++                              ("fog_matched", "확인"), ("fog_owner_unknown", "미확인"),
++                              ("fog_stale", "이전 칸")]:
++            event = dict(turn=16, tip=[1, 1, code, ""])
++            self.assertIn(meaning, self.c.feed(b"VIC666C03|" + json.dumps(event).encode()))
++        self.assertFalse(self.c.fog_work)
++
++    def test_watch_checkpoint(self):
++        import tempfile
++        from collector import Reader
++        with tempfile.TemporaryDirectory() as temp:
++            log = Path(temp) / "Lua.log"
++            log.write_bytes(b'VIC666C03|{"turn":4,"version":"C04"}\n')
++            reader = Reader(self.c)
++            reader.start_at_end(log)
++            self.assertEqual(list(reader.poll(log)), [])
++            with log.open("ab") as stream:
++                stream.write(b'VIC666C03|{"turn":5,"version":"C06"}\n')
++            current, = reader.poll(log)
++            self.assertIn("C06", current)
++            before = self.c.segment
++            log.write_bytes(b'VIC666C03|{"turn":1,"version":"C06"}\n')
++            self.assertEqual(len(list(reader.poll(log))), 1)
++            self.assertNotEqual(before, self.c.segment)
++
++    def test_watcher_skips_old_log_and_reports_weights(self):
++        import contextlib
++        import io
++        import tempfile
++        from unittest.mock import patch
++        from launcher import watch
++
++        with tempfile.TemporaryDirectory() as temp:
++            log = Path(temp) / "Lua.log"
++            log.write_bytes(b'VIC666C03|{"turn":4,"version":"C04"}\n')
++            sample = dict(v=2, turn=16, visible=10, revealed=20, contacts=[[7, "major", "스코틀랜드"]],
++                          sites=[], hint=None, lands=[], points=[])
++            work = dict(turn=16, work=[7, 15, 25, "캠퍼스", 1, "fog_tooltip"])
++
++            def append_events(_):
++                with log.open("ab") as stream:
++                    stream.write(scout.PREFIX + json.dumps(sample).encode() + b"\n")
++                    stream.write(b"VIC666C03|" + json.dumps(work).encode() + b"\n")
++                    sample["turn"] = 18
++                    stream.write(scout.PREFIX + json.dumps(sample).encode() + b"\n")
++
++            output = io.StringIO()
++            with patch("time.sleep", append_events), contextlib.redirect_stdout(output):
++                watch(log, Path(temp) / "turns.db", limit=2, skip_existing=True)
++            self.assertNotIn("C04", output.getvalue())
++            self.assertIn("궁수 +3.40", output.getvalue())
++            self.assertIn("문자 +2.60", output.getvalue())
+diff --git a/test_t061.py b/test_t061.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5811d33510818a8cfb954806a9d7e213a255e2af
+--- /dev/null
++++ b/test_t061.py
+@@ -0,0 +1,90 @@
++import json
++import sqlite3
++import unittest
++
++from collector import Collector
++import scout
++
++
++class StorageAndReplay(unittest.TestCase):
++    def setUp(self):
++        self.db = sqlite3.connect(":memory:")
++        self.addCleanup(self.db.close)
++        self.db.execute("CREATE TABLE turns(segment TEXT, turn INTEGER, cities INTEGER,"
++                        "PRIMARY KEY(segment,turn))")
++        self.db.execute("INSERT INTO turns VALUES('old',12,1)")
++        self.c = Collector(self.db)
++
++    def event(self, turn=19, **data):
++        return self.c.feed(b"VIC666C03|" + json.dumps(dict(turn=turn, **data)).encode())
++
++    def sample(self, turn, done=None):
++        data = dict(v=2, turn=turn, visible=5, revealed=20, contacts=[[7, "major", "스코틀랜드"]],
++                    sites=[] if done is None else [[7, 15, 25, "district", "캠퍼스", done]],
++                    lands=[], hint=None, points=[])
++        self.c.feed(scout.PREFIX + json.dumps(data).encode())
++
++    def test_storage_and_segment(self):
++        self.sample(19)
++        for _ in range(10):
++            self.event(work=[7, 15, 25, "캠퍼스", 0, "fog_complete"])
++        self.event(tip=[15, 25, "fog_matched", ""])
++        self.event(pantheon=[[5, "신성의 반짝임"]])
++        self.event(pantheon=None, why="chosen")
++        self.event(pantheon_chosen=[5, "신성의 반짝임"])
++        rows = self.db.execute("SELECT kind,payload FROM observation_events ORDER BY seq").fetchall()
++        self.assertEqual([r[0] for r in rows], ["work","tip","pantheon","pantheon","pantheon_chosen"])
++        self.assertEqual(json.loads(rows[0][1])["work"][4], 0)
++        self.assertEqual(json.loads(rows[3][1])["why"], "chosen")
++        self.c = Collector(self.db)
++        self.assertEqual(self.db.execute("SELECT * FROM turns").fetchall(), [("old",12,1)])
++        self.sample(19)
++        self.assertFalse(self.c.last_evaluation.site_diagnostics)
++        self.event(work=[7, 15, 25, "캠퍼스", 0, "fog_complete"])
++        self.assertEqual(self.db.execute("SELECT count(*) FROM observation_events").fetchone()[0], 6)
++
++    def test_direct_work_precedes_sample_and_unknown_science(self):
++        self.event(18, work=[7,15,25,"캠퍼스",3,"site"])
++        self.sample(18, False)
++        self.sample(19, True)
++        self.assertIn("과학 미확인", self.c.last_evaluation.site_diagnostics[0])
++        self.event(work=[7,15,25,"캠퍼스",1,"site_complete"])
++        self.assertIn("문자 +6.00", self.c.last_evaluation.site_diagnostics[0])
++        self.sample(19)
++        self.event(work=[7,15,25,"캠퍼스",5,"fog_complete"])
++        self.assertIn("문자 +6.00", self.c.last_evaluation.site_diagnostics[0])
++
++    def test_conflicts_no_science(self):
++        self.sample(19, False)
++        for status in ("site_complete", "conflict", "tooltip-only"):
++            self.event(work=[7,15,25,"캠퍼스",3,status])
++        self.assertIn("과학 미확인", self.c.last_evaluation.site_diagnostics[0])
++        self.assertIn("완공 상태 불일치", self.event(tip=[15,25,"plot_mismatch","complete"]))
++        self.assertIn("이름 중복", self.event(tip=[15,25,"parse_fail","multi"]))
++
++    def test_fog_does_not_leak(self):
++        self.sample(19)
++        self.event(work=[8,15,25,"캠퍼스",1,"fog_complete"])
++        self.assertFalse(self.c.last_evaluation.site_diagnostics)
++        self.event(work=[7,15,25,"캠퍼스",1,"fog_complete"])
++        self.assertIn("문자 +5.10", self.c.last_evaluation.site_diagnostics[0])
++        self.assertFalse(self.c.evaluate_latest(allow_fog_tooltip=False).site_diagnostics)
++        self.sample(24)
++        self.assertIn("사실 신뢰도 0.70 / 과학 0.35", self.c.last_evaluation.site_diagnostics[0])
++
++    def test_site_complete_work_before_changed_sample(self):
++        self.sample(19, False)
++        self.event(work=[7,15,25,"캠퍼스",1,"site_complete"])
++        self.sample(19, True)
++        self.assertIn("문자 +6.00", self.c.last_evaluation.site_diagnostics[0])
++        self.event(work=[7,15,25,"캠퍼스",0,"site_complete"])
++        self.assertIn("문자 +5.00", self.c.last_evaluation.site_diagnostics[0])
++        self.event(work=[7,15,25,"캠퍼스",None,"site_complete"])
++        self.assertIn("문자 +4.50", self.c.last_evaluation.site_diagnostics[0])
++
++    def test_own_tip_retires_old_rival(self):
++        self.sample(19, True)
++        self.sample(20)
++        self.event(20, tip=[15,25,"not_foreign","own"])
++        self.assertFalse(self.c.last_evaluation.site_diagnostics)
++        self.assertEqual(len(self.c.tracker.archived), 1)
+diff --git a/tests/test_g06.py b/tests/test_g06.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..042970ba0f4b58aa9f01c10b74bc49c16030f4c3
+--- /dev/null
++++ b/tests/test_g06.py
+@@ -0,0 +1,67 @@
++import unittest
++from dataclasses import replace
++
++from c03_adapter import adapt_c03_sites_to_facts
++from evaluator import (ChoiceCandidate, ObservationFact, decay_factor, deduplicate_facts,
++                       evaluate_early_choices)
++
++
++class FogScoring(unittest.TestCase):
++    def facts(self, direct=False, met=True, enabled=True, name="캠퍼스"):
++        snapshot = dict(turn=18, contacts=[dict(civ_id="7", official_met=met)],
++                        events=[dict(turn=16, work=[7, 15, 25, name, 1, "fog_tooltip"])])
++        if direct:
++            snapshot["sites"] = [dict(owner="7", coord=[15, 25], district="CAMPUS")]
++            snapshot["events"].append(dict(turn=18, work=[7, 15, 25, name, 1, "site"]))
++        facts, _, _ = adapt_c03_sites_to_facts(snapshot, allow_fog_tooltip=enabled)
++        # G06 compares construction alone, keeping diplomacy constant.
++        return [f for f in facts if f.fact_key != "official_contact"]
++
++    def scores(self, facts, difficulty="emperor", enabled=True):
++        prod, science, cost = (9.5, 3.5, 110) if difficulty == "emperor" else (8.5, 4, 80)
++        choices = [ChoiceCandidate("archer", "궁수", "military", 60, prod, 22),
++                   ChoiceCandidate("settler", "개척자", "domestic", cost, prod, 36),
++                   ChoiceCandidate("writing", "문자", "domestic", 50, science, 24, boosted=True)]
++        results = evaluate_early_choices(current_turn=18, speed="online", difficulty=difficulty,
++                                         candidates=choices, observations=facts,
++                                         allow_fog_tooltip=enabled)
++        return {c.choice_id: c for c in results}
++
++    def test_examples(self):
++        for difficulty, expected in [
++            ("emperor", [(5.78, 6, 4.80), (6.46, 6, 5.32), (6.83, 6, 5.60)]),
++            ("immortal", [(6.32, 7.20, 6), (7.07, 7.20, 6.65), (7.47, 7.20, 7)])]:
++            for facts, scores in zip([[], self.facts(), self.facts(True)], expected):
++                result = self.scores(facts, difficulty)
++                self.assertEqual(tuple(result[k].score for k in ("archer", "settler", "writing")), scores)
++        promoted, = self.facts(True)
++        self.assertEqual((promoted.first_seen_turn, promoted.last_seen_turn), (16, 18))
++
++    def test_priority(self):
++        direct, = self.facts(True)
++        fog = replace(self.facts()[0], last_seen_turn=18)
++        for ordered in ([direct, fog], [fog, direct]):
++            self.assertEqual(deduplicate_facts(ordered), [direct])
++
++    def test_policy(self):
++        self.assertEqual([decay_factor("fog_tooltip", 16 + dt, 16) for dt in (0, 1, 2, 7, 20)],
++                         [.85, .75, .65, .20, .20])
++        self.assertFalse(self.facts(met=False))
++        self.assertFalse(self.facts(enabled=False))
++        self.assertEqual(self.scores(self.facts(), enabled=False), self.scores([]))
++        fact = ObservationFact("7:15,25", "district:CAMPUS:under_construction",
++                               "fog_tooltip", 18, 18, modifiers={"archer": 100, "writing": -100},
++                               invalidates=("archer",))
++        result = self.scores([fact])
++        self.assertTrue(result["archer"].feasible)
++        self.assertEqual(result["archer"].delta_v_obs, 8.5)
++        self.assertEqual(result["writing"].delta_v_obs, -8.5)
++        self.assertEqual(self.scores([replace(fact, last_seen_turn=19)]), self.scores([]))
++
++    def test_wonder(self):
++        from evaluator import weighted_modifier
++        fact, = self.facts(name="피라미드")
++        # G06.1 extends the fog cap to wonders. Direct competition retains -66.
++        self.assertEqual(weighted_modifier(fact, "pyramids", 18), -8.5)
++        direct = replace(fact, source_type="direct_vision", last_seen_turn=18)
++        self.assertEqual(weighted_modifier(direct, "pyramids", 18), -66)
+diff --git a/tests/test_g061.py b/tests/test_g061.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e76ce8daee7decc2ab10f1f36c43ac1cb82a30c
+--- /dev/null
++++ b/tests/test_g061.py
+@@ -0,0 +1,101 @@
++"""Synthetic G06.1 transitions, separate from the player's C06 recordings."""
++import unittest
++
++from evaluator import (ChoiceCandidate, confidences, evaluate_early_choices,
++                       weighted_modifier)
++from site_tracker import SiteObservationTracker
++
++
++class TrackerCases(unittest.TestCase):
++    def setUp(self):
++        self.t = SiteObservationTracker()
++
++    def work(self, turn, status, value=1, owner=7, name="캠퍼스"):
++        kind = "wonder" if name == "피라미드" else "district"
++        sites = [[owner, 15, 25, kind, name, status == "site_complete"]]
++        if status.startswith("site"):
++            self.t.visible.add((15, 25))
++        return self.t.ingest_c06_work(turn, [owner, 15, 25, name, value, status],
++                                      {"7", "8"}, sites)
++
++    def fact(self, turn):
++        fact, = self.t.evaluate(turn)[0]
++        return fact
++
++    def test_a_direct_then_lost(self):
++        self.work(16, "fog_tooltip")
++        self.work(17, "site")
++        self.work(18, "site")
++        self.work(19, "site_complete")
++        self.t.sample(19, [])
++        self.assertFalse(self.work(19, "fog_complete", 5))
++        f = self.fact(24)
++        self.assertEqual((f.completed_seen_turn, f.completed_turn), (19, 19))
++        self.assertEqual(f.science_source, "direct_vision")
++        self.assertEqual(confidences(f, 24), (.85, .50))
++        self.assertEqual([weighted_modifier(f, k, 24) for k in ("archer", "writing", "settler")],
++                         [1.70, 4.57, 1.27])
++
++    def test_b_unknown_completion_turn(self):
++        self.work(16, "fog_tooltip")
++        self.work(19, "fog_complete")
++        self.assertEqual(weighted_modifier(self.fact(19), "writing", 19), 5.1)
++        self.work(24, "site_complete")
++        fact = self.fact(24)
++        self.assertEqual((fact.completed_seen_turn, fact.completed_turn), (19, None))
++        self.assertEqual(weighted_modifier(fact, "writing", 24), 6.)
++
++    def test_c_duplicates(self):
++        for _ in range(10):
++            self.work(19, "fog_complete")
++        rec, = self.t.records.values()
++        self.assertEqual(rec.duplicate_count, 9)
++        self.assertEqual(weighted_modifier(self.fact(19), "writing", 19), 5.10)
++
++    def test_d_science(self):
++        for status, expected in [("fog_complete", [3.82, 4.25, 5.1, 6.8, 8.5, 8.5]),
++                                 ("site_complete", [4.5, 5., 6., 8., 10., 10.])]:
++            for science, value in zip((None, 0, 1, 3, 5, 8), expected):
++                self.work(19, status, science)
++                self.assertEqual(weighted_modifier(self.fact(19), "writing", 19), value)
++
++    def test_order_conflict(self):
++        self.work(19, "site_complete")
++        self.work(16, "fog_tooltip")
++        self.work(20, "fog_tooltip")
++        f = self.fact(20)
++        self.assertEqual((f.first_seen_turn, f.last_seen_turn, f.construction_status),
++                         (16, 19, "complete"))
++        self.assertEqual(len(self.t.conflicts), 1)
++
++    def test_ownership(self):
++        self.work(19, "site_complete")
++        self.work(22, "site_complete", owner=0)
++        self.assertEqual((len(self.t.records), len(self.t.archived)), (0, 1))
++        self.work(23, "fog_complete", owner=8)
++        self.assertEqual(self.fact(23).first_seen_turn, 23)
++
++    def test_wonder_notice(self):
++        def score(turn):
++            c = ChoiceCandidate("pyramids", "피라미드", "wonder", 220, 8, 132)
++            return evaluate_early_choices(current_turn=turn, difficulty="emperor", speed="online",
++                                          observations=[self.fact(turn)], candidates=[c])[0]
++        self.work(19, "fog_complete", None, name="피라미드")
++        self.assertTrue(score(19).feasible)
++        self.assertEqual(score(19).delta_v_obs, -8.5)
++        self.t.public_wonder(20, "피라미드")
++        self.assertFalse(score(20).feasible)
++        self.assertEqual(score(20).score, 0)
++
++    def test_direct_wonder_and_later_fog(self):
++        self.work(19, "site_complete", None, name="피라미드")
++        self.work(20, "fog_complete", None, name="피라미드")
++        self.assertEqual(self.fact(20).invalidates, ("pyramids",))
++        self.assertEqual(confidences(self.fact(20), 20), (.97, 0))
++
++    def test_encampment_and_pillage(self):
++        self.work(19, "site_complete", None, name="주둔지")
++        self.assertEqual(self.fact(19).modifiers, {"archer": -9, "settler": 9})
++        self.t.observe(20, 7, (15, 25), "주둔지", "district", "pillaged", "direct_vision")
++        self.assertEqual(confidences(self.fact(22), 22), (.7, 0))
++        self.assertEqual(weighted_modifier(self.fact(22), "archer", 22), -1.4)
