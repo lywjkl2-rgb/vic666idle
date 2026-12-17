@@ -18,6 +18,8 @@ LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb
 LEGACY["T03.3"] = ('596e1a23663298f5a79ab7d091a8d222535e75cc23705e1489373731db0f68c4', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '31fafc5c63ec874de8e4ef835f6ebe792f236b3279e7e30d0538c123e3ee8b83')
 LEGACY["C03"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '976a692ab412934bdf1cf6865380b5edc9ad1e9d3da2e0d203eb5977bf3f6c91')
 LEGACY["C04"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', 'd0506fbce6abf8df64de534ad7d1147b1256f791d388b02b1c2e0179a5b9b43c')
+LEGACY["C05"] = LEGACY["C04"][:2] + ("53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98",)
+LEGACY["C05.1"] = LEGACY["C04"][:2] + ("3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91",)
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -74,7 +76,7 @@ def install(game, mod=MOD):
                             (base/p).write_bytes(old[p])
                             (base/p).replace(target/p)
                         raise
-                return version+" 백업 완료 · C05 업데이트 완료"
+                return version+" 백업 완료 · C06 업데이트 완료"
         raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
     with tempfile.TemporaryDirectory(dir=mods) as stage:
         folder = Path(stage) / mod
@@ -112,12 +114,21 @@ def check():
     print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장")
 
 
-def watch(path, database, limit=None):
+def watch(path, database, limit=None, *, skip_existing=False):
     import time
     database.parent.mkdir(parents=True, exist_ok=True)
     print("감시 중 · Ctrl+C 종료", path, "\nDB", database, flush=True)
     with closing(sqlite3.connect(database)) as db:
-        reader = Reader(Collector(db))
+        enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
+        reader = Reader(Collector(db, allow_fog_tooltip=enabled))
+        print("G06 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        if skip_existing:
+            try:
+                reader.start_at_end(path)
+                print("이전 로그를 건너뛰고 새 기록부터 감시합니다.", flush=True)
+            except FileNotFoundError:
+                pass
+        previous = None
         while True:
             try:
                 for status in reader.poll(path):
@@ -128,6 +139,14 @@ def watch(path, database, limit=None):
                         print(f"{c.segment[:8]} · {c.current}턴 · 내 도시 {cities}개", flush=True)
                     else:
                         print(c.segment[:8], status, flush=True)
+                    report = c.last_evaluation
+                    if report:
+                        lines = tuple(t for t in report.tip_diagnostics if t.startswith("안개 툴팁"))
+                        key = (c.segment, report.turn, lines)
+                        if key != previous:
+                            for line in lines:
+                                print(f"{report.turn}턴 보정 · {line}", flush=True)
+                            previous = key
             except FileNotFoundError:
                 pass
             if limit is not None:
@@ -169,12 +188,12 @@ def main():
     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C05 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("4  C06 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
     if choice == "4":
         print("C01", install(game))
-        print("C05", install(game, "VIC666Scout"))
+        print("C06", install(game, "VIC666Scout"))
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
         print(install(game), game / "Mods" / MOD)
@@ -187,7 +206,7 @@ def main():
         return
     if choice != "3":
         log = default_log(game)
-    watch(log, Path.home() / ".vic666" / "turns.db")
+    watch(log, Path.home() / ".vic666" / "turns.db", skip_existing=choice == "4")
 
 
 if __name__ == "__main__":

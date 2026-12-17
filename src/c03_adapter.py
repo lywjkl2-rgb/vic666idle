@@ -8,6 +8,7 @@ G01/G02 scoring engine without rewriting evaluation logic.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -17,6 +18,9 @@ from evaluator import (
     ChoiceCandidate,
     EvaluatedChoice,
     ObservationFact,
+    decay_factor,
+    deduplicate_facts,
+    weighted_modifier,
     PantheonResult,
     TribalVillageObservation,
     evaluate_barbarian_outposts,
@@ -69,6 +73,7 @@ class C03ReplayReport:
     chosen_pantheon: Optional[Tuple[int, str]] = None
     pantheon_why: Optional[str] = None
     tip_diagnostics: Tuple[str, ...] = ()
+    observations: Tuple[ObservationFact, ...] = ()
 
 
 def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
@@ -81,15 +86,16 @@ def _iter_c03_events(snapshot: Mapping[str, Any]) -> List[Mapping[str, Any]]:
     return merged
 
 
-def _extract_work_updates(
-    snapshot: Mapping[str, Any],
-) -> Tuple[Dict[Tuple[int, int], float], Dict[str, float], List[str]]:
-    """Parse C04 `work` and `tip` events from snapshot.
+def district_key_for(name):
+    return DISTRICT_KO_TO_KEY.get(name, name.upper())
 
-    Supports both:
-    - C04 raw line payload: {"turn": T, "work": ["캠퍼스", 1, "site"], "coord": [15, 25]}
-    - Structured dict payload: {"work": {"district": "CAMPUS", "science": 1, "coord": [15, 25]}}
-    """
+
+def _extract_work_updates(snapshot, allow_fog_tooltip=True):
+    """Separate current site yields from time-stamped C06 observations."""
+    turn = snapshot["turn"]
+    met = {str(c["civ_id"]) for c in snapshot.get("contacts", ()) if c.get("official_met")}
+    met.update(map(str, snapshot.get("met_minors", ())))
+    fog = {}
     coord_science: Dict[Tuple[int, int], float] = {}
     district_science: Dict[str, float] = {}
     tip_diagnostics: List[str] = []
@@ -103,19 +109,66 @@ def _extract_work_updates(
         if "work" not in ev or ev["work"] is None:
             continue
         work_val = ev["work"]
+        if isinstance(work_val, (list, tuple)) and len(work_val) == 6:
+            owner, x, y, name, science, status = work_val
+            work_val = dict(owner=owner, coord=[x, y], district=name, science=science,
+                            status=status)
+        if isinstance(work_val, Mapping):
+            status = work_val.get("source_type", work_val.get("status"))
+            observed = ev.get("turn", work_val.get("observed_turn", turn))
+            if type(observed) is not int or not 0 <= observed <= turn:
+                continue
+            if status == "fog_tooltip":
+                owner = work_val.get("owner")
+                coord = work_val.get("coord")
+                name = work_val.get("district")
+                science = work_val.get("science")
+                if (not allow_fog_tooltip or str(owner) not in met or str(owner) == "self"
+                        or owner is None or isinstance(owner, bool)
+                        or not isinstance(coord, (tuple, list)) or len(coord) != 2
+                        or not all(type(n) is int and n >= 0 for n in coord)
+                        or not isinstance(name, str) or not name
+                        or (science is not None and (type(science) not in (float, int)
+                                                    or not math.isfinite(science)))):
+                    continue
+                pos = tuple(coord)
+                old = fog.get(pos)
+                if old and old["last_seen_turn"] > observed:
+                    continue
+                first = work_val.get("first_seen_turn", observed)
+                if old and old["owner"] == owner and old["district"] == name:
+                    first = min(first, old["first_seen_turn"])
+                fog[pos] = dict(owner=owner, coord=pos, district=name,
+                                source_type="fog_tooltip", work_science=science,
+                                first_seen_turn=first, last_seen_turn=observed)
+                continue
+            if observed != turn or status not in (None, "site"):
+                continue
+            if status == "site" and "owner" in work_val and not any(
+                str(site.get("owner")) == str(work_val["owner"])
+                and tuple(site["coord"]) == tuple(work_val["coord"])
+                and district_key_for(site["district"]) == district_key_for(work_val["district"])
+                and site.get("status", "under_construction") == "under_construction"
+                and site.get("source_type", "direct_vision") == "direct_vision"
+                for site in snapshot.get("sites", ())
+            ):
+                continue
         sci: Optional[float] = None
         district_key = ""
         coord: Optional[Tuple[int, int]] = None
 
         if isinstance(work_val, (list, tuple)) and len(work_val) >= 2:
+            if (ev.get("turn", turn) != turn or work_val[1] is None
+                    or (len(work_val) >= 3 and work_val[2] != "site")):
+                continue
             raw_dist = str(work_val[0])
-            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+            district_key = district_key_for(raw_dist)
             sci = float(work_val[1])
             if "coord" in ev and isinstance(ev["coord"], (list, tuple)) and len(ev["coord"]) == 2:
                 coord = (int(ev["coord"][0]), int(ev["coord"][1]))
         elif isinstance(work_val, Mapping):
             raw_dist = str(work_val.get("district", ""))
-            district_key = DISTRICT_KO_TO_KEY.get(raw_dist, raw_dist.upper())
+            district_key = district_key_for(raw_dist)
             if work_val.get("science") is not None:
                 sci = float(work_val["science"])
             raw_coord = work_val.get("coord") or ev.get("coord")
@@ -128,11 +181,11 @@ def _extract_work_updates(
             elif district_key:
                 district_science[district_key] = sci
 
-    return coord_science, district_science, tip_diagnostics
+    return coord_science, district_science, tip_diagnostics, fog
 
 
 def adapt_c03_sites_to_facts(
-    snapshot: Mapping[str, Any],
+    snapshot: Mapping[str, Any], *, allow_fog_tooltip=True,
 ) -> Tuple[List[ObservationFact], List[str], List[str]]:
     """Convert C03/C04 foreign sites, diplomacy, and `work` events into G01 ObservationFacts."""
     validate_no_forbidden_keys(snapshot)
@@ -140,7 +193,7 @@ def adapt_c03_sites_to_facts(
     facts: List[ObservationFact] = []
     uncertainties: List[str] = []
 
-    coord_science, district_science, tip_diagnostics = _extract_work_updates(snapshot)
+    coord_science, district_science, tip_diagnostics, fog = _extract_work_updates(snapshot, allow_fog_tooltip)
 
     for contact in snapshot.get("contacts", ()):
         civ_id = str(contact["civ_id"])
@@ -160,11 +213,27 @@ def adapt_c03_sites_to_facts(
                 f"{civ_id} 영토 관측됨(공식 조우 전 - 외교·유레카 보정 미적용)"
             )
 
+    sites = []
     for site in snapshot.get("sites", ()):
+        pos = tuple(site["coord"])
+        if site.get("last_seen_turn", turn) > turn:
+            continue
+        if pos in fog:
+            tip = fog[pos]
+            last = site.get("last_seen_turn", turn)
+            if site.get("source_type") == "stale_memory" and last < tip["last_seen_turn"]:
+                continue
+            fog.pop(pos)
+            if (str(site.get("owner")) == str(tip["owner"])
+                    and district_key_for(site["district"]) == district_key_for(tip["district"])):
+                site = dict(site, first_seen_turn=min(site.get("first_seen_turn", last),
+                                                       tip["first_seen_turn"]))
+        sites.append(site)
+    for site in sites + list(fog.values()):
         owner = str(site.get("owner", "unknown"))
         if owner == "self":
             continue
-        district = str(site["district"]).upper()
+        district = district_key_for(site["district"])
         status = str(site.get("status", "under_construction"))
         coord = (int(site["coord"][0]), int(site["coord"][1]))
         src = str(site.get("source_type", "direct_vision"))
@@ -172,14 +241,20 @@ def adapt_c03_sites_to_facts(
         last_t = int(site.get("last_seen_turn", turn))
 
         work_science = site.get("work_science")
-        if work_science is None:
+        if work_science is None and src == "direct_vision":
             if coord in coord_science:
                 work_science = coord_science[coord]
             elif district in district_science:
                 work_science = district_science[district]
 
         modifiers: Dict[str, float] = {}
-        if district == "CAMPUS":
+        wonder = site.get("kind") == "wonder" or district in ("피라미드", "PYRAMIDS")
+        if wonder and status == "under_construction":
+            modifiers = {"archer": 6.0}
+            if district in ("피라미드", "PYRAMIDS"):
+                district = "PYRAMIDS"
+                modifiers["pyramids"] = -66.0
+        elif district == "CAMPUS":
             sci_bonus = float(work_science) if work_science is not None else 0.0
             modifiers = {"archer": 4.0, "writing": 3.0 + sci_bonus}
         elif district == "ENCAMPMENT":
@@ -188,19 +263,28 @@ def adapt_c03_sites_to_facts(
         facts.append(
             ObservationFact(
                 entity_id=f"{owner}:{coord[0]},{coord[1]}",
-                fact_key=f"district:{district}:{status}",
+                fact_key=f"{'wonder' if wonder else 'district'}:{district}:{status}",
                 source_type=src,
                 first_seen_turn=first_t,
                 last_seen_turn=last_t,
                 modifiers=modifiers,
             )
         )
+        if src == "fog_tooltip":
+            labels = {"archer": "궁수", "writing": "문자", "settler": "개척자", "pyramids": "피라미드"}
+            bonuses = ", ".join(f"{labels.get(key, key)} {weighted_modifier(facts[-1], key, turn):+.2f}"
+                                for key in modifiers)
+            science = work_science if work_science is not None else "미확인"
+            r = decay_factor(src, turn, last_t)
+            tip_diagnostics.append(
+                f"안개 툴팁 {last_t}턴 · {coord} {site['district']} 과학 {science} · "
+                f"신뢰도 {r:.2f} · {bonuses or '보정 규칙 없음'}")
         if work_science is None:
             uncertainties.append(
                 f"{owner} {district} {coord} 공사 확인(툴팁 과학/진행률 미수집 - 다음 관측에서 완공 여부 확인 필요)"
             )
 
-    return facts, uncertainties, tip_diagnostics
+    return deduplicate_facts(facts), uncertainties, tip_diagnostics
 
 
 def _parse_c04_point_events(
@@ -404,6 +488,7 @@ def _parse_c04_pantheon_events(
 def evaluate_c03_snapshot(
     snapshot: Mapping[str, Any],
     *,
+    allow_fog_tooltip: bool = True,
     speed: str = "online",
     difficulty: str = "emperor",
     goal: str = "domination",
@@ -414,7 +499,7 @@ def evaluate_c03_snapshot(
     validate_no_forbidden_keys(snapshot)
     turn = int(snapshot["turn"])
 
-    facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(snapshot)
+    facts, site_uncertainties, tip_diagnostics = adapt_c03_sites_to_facts(snapshot, allow_fog_tooltip=allow_fog_tooltip)
     villages, village_uncertainties = adapt_c03_villages(snapshot)
     outposts, loose_units = adapt_c03_outposts(snapshot)
     uncertainties = list(site_uncertainties) + list(village_uncertainties)
@@ -505,4 +590,5 @@ def evaluate_c03_snapshot(
         chosen_pantheon=chosen_pantheon,
         pantheon_why=ev_why,
         tip_diagnostics=tuple(tip_diagnostics),
+        observations=tuple(facts),
     )

@@ -8,7 +8,7 @@ evaluation tables. Strictly enforces public-observation-only inputs.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 SPEED_MULTIPLIERS: Dict[str, float] = {
@@ -25,7 +25,11 @@ DIFFICULTY_MULTIPLIERS: Dict[str, Dict[str, float]] = {
 DEFAULT_BOOST_RATIO: float = 0.40
 
 NO_DECAY_SOURCES = frozenset({"self", "public_notice"})
-VALID_SOURCES = frozenset({"self", "public_notice", "direct_vision", "stale_memory"})
+SOURCE_PRIORITY = {"self": 4, "public_notice": 4, "direct_vision": 3,
+                   "fog_tooltip": 2, "stale_memory": 1}
+VALID_SOURCES = frozenset(SOURCE_PRIORITY)
+FOG_TOOLTIP_INITIAL_CONFIDENCE = 0.85
+FOG_TOOLTIP_MAX_ABS_DELTA = 8.50
 
 # Keys that must never enter observation or evaluation payloads.
 FORBIDDEN_PRIVATE_KEYS = frozenset(
@@ -98,6 +102,7 @@ def decay_factor(
 
     - self / public_notice: confirmed persistent state, no decay (1.00)
     - direct_vision: currently visible in this turn, dt = 0 (1.00)
+    - fog_tooltip: linear decay max(0.20, 0.85 - 0.10 * dt)
     - stale_memory: linear decay max(0.20, 1.00 - 0.10 * dt)
     """
     if source_type not in VALID_SOURCES:
@@ -105,7 +110,8 @@ def decay_factor(
     if source_type in NO_DECAY_SOURCES or source_type == "direct_vision":
         return 1.00
     dt = max(0, current_turn - last_seen_turn)
-    return max(floor, round(1.00 - decay_per_turn * dt, 2))
+    initial = FOG_TOOLTIP_INITIAL_CONFIDENCE if source_type == "fog_tooltip" else 1.00
+    return max(floor, round(initial - decay_per_turn * dt, 2))
 
 
 @dataclass(frozen=True)
@@ -128,6 +134,10 @@ def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]
     Preserves earliest first_seen_turn and keeps the latest last_seen_turn/status
     so repeated sightings never double-count modifiers.
     """
+    def rank(item):
+        return (item.source_type in NO_DECAY_SOURCES, item.last_seen_turn,
+                SOURCE_PRIORITY[item.source_type])
+
     merged: Dict[Tuple[str, str], ObservationFact] = {}
     for fact in facts:
         if fact.source_type not in VALID_SOURCES:
@@ -137,17 +147,8 @@ def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]
             merged[key] = fact
         else:
             prev = merged[key]
-            if fact.last_seen_turn >= prev.last_seen_turn:
-                merged[key] = ObservationFact(
-                    entity_id=fact.entity_id,
-                    fact_key=fact.fact_key,
-                    source_type=fact.source_type,
-                    first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn),
-                    last_seen_turn=fact.last_seen_turn,
-                    status=fact.status,
-                    modifiers=fact.modifiers,
-                    invalidates=fact.invalidates,
-                )
+            best = max((fact, prev), key=rank)
+            merged[key] = replace(best, first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn))
     return list(merged.values())
 
 
@@ -204,6 +205,18 @@ def compute_effective_turns(
     return max(1, math.ceil(remaining / yield_eff))
 
 
+def weighted_modifier(fact: ObservationFact, choice_id: str, current_turn: int) -> float:
+    """Return the observation delta before production time and difficulty."""
+    if fact.last_seen_turn > current_turn or fact.status != "active":
+        return 0.0
+    value = fact.modifiers.get(choice_id, 0.0) * decay_factor(
+        fact.source_type, current_turn, fact.last_seen_turn)
+    if fact.source_type == "fog_tooltip" and not fact.fact_key.startswith("wonder:"):
+        limit = FOG_TOOLTIP_MAX_ABS_DELTA
+        return max(-limit, min(limit, value))
+    return value
+
+
 def evaluate_early_choices(
     *,
     current_turn: int,
@@ -211,6 +224,7 @@ def evaluate_early_choices(
     difficulty: str,
     candidates: Sequence[ChoiceCandidate],
     observations: Sequence[ObservationFact] = (),
+    allow_fog_tooltip: bool = True,
 ) -> List[EvaluatedChoice]:
     """Evaluate and rank G01 early-game choices using deduplicated observations."""
     if difficulty not in DIFFICULTY_MULTIPLIERS:
@@ -218,7 +232,10 @@ def evaluate_early_choices(
     if speed not in SPEED_MULTIPLIERS:
         raise ValueError(f"Unsupported speed: {speed}")
 
-    deduped = deduplicate_facts(observations)
+    deduped = deduplicate_facts([
+        f for f in observations if f.last_seen_turn <= current_turn
+        and (allow_fog_tooltip or f.source_type != "fog_tooltip")
+    ])
     results: List[EvaluatedChoice] = []
 
     for cand in candidates:
@@ -242,7 +259,7 @@ def evaluate_early_choices(
         ]
 
         for fact in deduped:
-            if cand.choice_id in fact.invalidates:
+            if fact.source_type != "fog_tooltip" and cand.choice_id in fact.invalidates:
                 feasible = False
                 reasons.append(
                     f"공개 근거({fact.fact_key})로 실행 불가 처리(A_feas=0)"
@@ -250,10 +267,10 @@ def evaluate_early_choices(
             if cand.choice_id in fact.modifiers and fact.status == "active":
                 r = decay_factor(fact.source_type, current_turn, fact.last_seen_turn)
                 w_k = fact.modifiers[cand.choice_id]
-                contrib = w_k * r
+                contrib = weighted_modifier(fact, cand.choice_id, current_turn)
                 delta_v += contrib
                 reasons.append(
-                    f"{fact.fact_key}({fact.source_type}, r={r:.2f}): {w_k:+.2f}*{r:.2f}={contrib:+.2f}"
+                    f"{fact.fact_key}({fact.source_type}, r={r:.2f}): 기본 {w_k:+.2f}, 반영 {contrib:+.2f}"
                 )
 
         if not feasible:

@@ -1,5 +1,9 @@
 # 진행 상황과 인수인계
 
+## T06 · C06과 G06 통합, Windows 실기 대기
+
+[설치와 시험 결과](submissions/T06.md)를 먼저 확인합니다. 기준 커밋은 7ad6ceb과 PR #8 1163dba입니다. 다음 실기에서는 4번으로 업데이트하고 새 로그의 C06 버전, 접촉한 문명의 안개 툴팁, 다음 턴 감쇠와 직접 시야 전환을 확인합니다. 아래 절차는 이전 버전 기록입니다.
+
 ## T05 · C04와 G05 통합 완료, Windows 실기 대기
 
 [Claude C04](submissions/C04.md) 접수 완료(#8, `affe660`). [T04](submissions/T04.md) 완료(`753aa44`). `t05-merge`에 C04와 T04·[G04](submissions/G04.md)를 통합했다. [Gemini G05](submissions/G05.md) 원본 어댑터와 시험을 반영했다. 아래 절차가 C04 문서의 수동 설치 안내를 대체한다.
