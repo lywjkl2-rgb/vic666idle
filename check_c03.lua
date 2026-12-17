@@ -83,7 +83,7 @@ local function evtick(n)
 end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C05"')==1)
+assert(count('"version":"C05.1"')==1)
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -163,9 +163,12 @@ tipText=TEXT
 tick(3)                                                      -- first poll starts the clock: 0.5 s
 cursorId=1                                                   -- move before one second
 tick(1)
-assert(count('"tip":[0,0,"dwell_short","moved@0.50"]')==1)
+-- C05 live: the tooltip still shows the previous tile's campus text over tile 1,
+-- which has no district. It is rejected, never accepted at tile 1.
+assert(count('"tip":[0,0,"dwell_short","lost:plot_mismatch@0.50"]')==1)
+assert(count('"tip":[1,0,"plot_mismatch","none"]')==1)
 tick(4)
-assert(count('"tip":[1,0,"matched",""]')==1)                -- the new tile is accepted
+assert(count('"tip":[1,0,"matched",""]')==0)
 cursorId=0
 tick(1)
 tip=false
@@ -206,7 +209,8 @@ tick(2)
 assert(reads==before and count('"pantheon":null,"why":"chosen"')==1)
 assert(count('"pantheon_chosen":[1,"B1"]')==1)
 tick(2)
-assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==3)
+assert(count('"pantheon_chosen"')==1 and count('"pantheon":null')==5)            -- cannot, closed, no_chooser, closed, chosen
+assert(count('"pantheon":null,"why":"cannot"')==1 and count('"pantheon":null,"why":"no_chooser"')==1)
 
 -- C05: the live 14~17 turn log had no update-driven line at all. Reload into a game where
 -- SetUpdate frames never arrive; only GameCoreEventPublishComplete (no dt) and the clock run.
@@ -219,7 +223,7 @@ local byIndex=0
 Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
 cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
 Events.LoadScreenClose.fn()
-assert(count('"turn":5,"version":"C05"')==1)
+assert(count('"turn":5,"version":"C05.1"')==1)
 assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
 assert(hide.set==1 and hide.hidden==false)
 evtick(5)
@@ -233,19 +237,30 @@ assert(count('"turn":5,"ui":["PantheonChooser","/InGame/PantheonChooser"]')==1)
 panel=true
 LuaEvents.PantheonChooser_OpenReligion.fn()
 assert(count('"turn":5,"pantheon":[[1,"B1"]]')==1)
+-- Live order (C05 log, turn 16): open, close without choosing, reopen, then
+-- ConfirmPantheon -> Close() event first, the founded pantheon after it.
+LuaEvents.PantheonChooser_CloseReligion.fn()
+assert(count('"turn":5,"pantheon":null,"why":"closed"')==1)
+LuaEvents.PantheonChooser_OpenReligion.fn()
+assert(count('"turn":5,"pantheon":[[1,"B1"]]')==2)
+LuaEvents.PantheonChooser_CloseReligion.fn()
+assert(count('"turn":5,"pantheon":null,"why":"closed"')==2)
 chosen=2
 Events.PantheonFounded.fn(0)
-assert(count('"turn":5,"pantheon":null,"why":"chosen"')==1)
+assert(count('"turn":5,"pantheon":null,"why":"chosen"')==1)  -- missing in the C05 live log
 assert(count('"turn":5,"pantheon_chosen":[2,"B2"]')==1)
-LuaEvents.PantheonChooser_CloseReligion.fn()
+panel=false
 evtick(2)
-assert(count('"turn":5,"pantheon_chosen"')==1)
+assert(count('"turn":5,"pantheon_chosen"')==1 and count('"turn":5,"pantheon":null')==3)
 -- Camp and hut seen again after the reload; leaving sight is out only.
 assert(count('"turn":5,"point":["seen","camp",1,0,"new"]')==1)
 visible=false
 Events.PlotVisibilityChanged.fn()
 evtick(1)
 assert(count('"turn":5,"point":["out","camp",1,0,""]')==1 and count('"turn":5,"point":["gone"')==0)
+
+-- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
+assert(count('"fog",""]')==0)
 
 -- Every C03 line is valid single-line JSON for collector.py.
 for _,v in ipairs(extra) do
@@ -254,4 +269,4 @@ end
 if os and os.getenv and os.getenv("VIC666_DEBUG") then
     for _,v in ipairs(extra) do output(v) end
 end
-output("C03 OK (C04·C05 checks included, "..#extra.." C03 lines)")
+output("C03 OK (C04·C05·C05.1 checks included, "..#extra.." C03 lines)")
