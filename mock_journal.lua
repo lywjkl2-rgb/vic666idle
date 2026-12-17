@@ -62,7 +62,7 @@ KO = {
 	LOC_GOODY_HEAL = "[COLOR_FLOAT_MILITARY]유닛의 체력이 회복되었습니다.[ENDCOLOR]",
 	LOC_CITY_KOREAN = "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임",
 	LOC_TECH_BRONZE = "청동 기술", LOC_CIVIC_POLITICAL = "정치 철학",
-	LOC_IMP_FARM = "농장", LOC_IMP_MINE = "광산",
+	LOC_IMP_FARM = "농장", LOC_IMP_MINE = "광산", LOC_RE_FLOOD = "포스강 범람",
 }
 GameInfo = {
 	Districts = tableOf({{DistrictType = "DISTRICT_CITY_CENTER", Name = "LOC_DISTRICT_CITY_CENTER"},
@@ -81,6 +81,7 @@ GameInfo = {
 		{TechnologyType = "TECH_BRONZE_WORKING", Name = "LOC_TECH_BRONZE"}}, "TechnologyType"),
 	Civics = tableOf({{CivicType = "CIVIC_CRAFTSMANSHIP", Name = "LOC_CIVIC_CRAFTSMANSHIP"},
 		{CivicType = "CIVIC_POLITICAL_PHILOSOPHY", Name = "LOC_CIVIC_POLITICAL"}}, "CivicType"),
+	RandomEvents = tableOf({{RandomEventType = "RANDOM_EVENT_FLOOD_MODERATE", Name = "LOC_RE_FLOOD"}}, "RandomEventType"),
 	Improvements = tableOf({{ImprovementType = "IMPROVEMENT_FARM", Name = "LOC_IMP_FARM"},
 		{ImprovementType = "IMPROVEMENT_MINE", Name = "LOC_IMP_MINE"}}, "ImprovementType"),
 	Policies = tableOf({{PolicyType = "POLICY_AGOGE", Name = "LOC_POLICY_AGOGE"},
@@ -117,7 +118,8 @@ local function mkUnit(owner, id, typeIdx, x, y, promos)
 	function u:GetName() return GameInfo.Units[typeIdx].Name end
 	function u:GetX() return x end
 	function u:GetY() return y end
-	function u:GetExperience() local s = self; return {GetPromotions = function() return s.promos end} end
+	function u:GetExperience() local s = self; return {GetPromotions = function() return s.promos end,
+		CanPromote = function() return s.canPromote == true end} end
 	return u
 end
 cities = {mkCity(100, "LOC_CITY_ROMA", 10, 10, 1031)}
@@ -279,5 +281,29 @@ fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
 fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
 turn = 25
 fire("CityProductionCompleted", 0, 100, 2, 1, false, 0)
+step(24) -- C07.3: own notifications once (prompts skipped), random event on a revealed plot, promotion ready
+notes = {
+	[1] = {t = "NOTIFICATION_RANDOM_EVENT_FLOOD", s = "[COLOR_RED]포스강 범람[ENDCOLOR]", loc = {3, 3}},
+	[2] = {t = "NOTIFICATION_COMMAND_UNITS", s = "유닛 명령"},
+	[3] = {t = "NOTIFICATION_UNIT_PROMOTION_AVAILABLE", s = "진급 가능", loc = {9, 9}},
+	[4] = {t = "NOTIFICATION_RANDOM_EVENT_FLOOD", s = "[COLOR_RED]포스강 범람[ENDCOLOR]", loc = {3, 3}},
+	[5] = {t = "NOTIFICATION_LONG", m = string.rep("가", 120)},
+}
+NotificationManager = {Find = function(p, id)
+	if p ~= 0 then violate("NotificationManager.Find other " .. tostring(p)) end
+	local d = notes[id]
+	if d == nil then return nil end
+	return {GetTypeName = function() return d.t end, GetSummary = function() return d.s end,
+		GetMessage = function() return d.m end, IsLocationValid = function() return d.loc ~= nil end,
+		GetLocation = function() return d.loc[1], d.loc[2] end}
+end}
+fire("NotificationAdded", 0, 1); fire("NotificationAdded", 0, 1); fire("NotificationAdded", 0, 2)
+fire("NotificationAdded", 0, 3); fire("NotificationAdded", 0, 4); fire("NotificationAdded", 1, 1)
+fire("NotificationAdded", 0, 5)
+fire("RandomEventOccurred", 0, 2, 3, 3, 0); fire("RandomEventOccurred", 0, 2, 9, 9, 0)
+units[1].canPromote = true
+fire("LocalPlayerTurnEnd"); fire("PlayerTurnActivated", 0, true)
+units[1].promos = {0, 1, 1}; fire("UnitPromoted", 0, 200)
+units[1].canPromote = false; fire("PlayerTurnActivated", 0, true)
 print("MOCK violations " .. #violations)
 for _, v in ipairs(violations) do print("MOCK violation " .. v) end
