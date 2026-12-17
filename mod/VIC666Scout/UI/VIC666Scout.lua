@@ -2,7 +2,9 @@
 -- C04: tooltip stages with coordinates, point sight exit/return, pantheon UI checks.
 -- C05: poll without a frame tick (event + clock), cursor plot by index, silent tooltip stages,
 --      pantheon read on the chooser's own events.
-local VERSION = "C05"
+-- C05.1 (C05 live): tooltip label must match the visible tile, pantheon reason changes are
+--      logged (closed -> chosen), fog logged only under construction text.
+local VERSION = "C05.1"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -228,7 +230,8 @@ local function readTip(me)
     if not PlayersVisibility[me]:IsVisible(x,y) then
         note("fog")
         tipStage="fog"
-        if shown and ctl then tipLog(x,y,"fog",hasWork and "work" or "") end
+        -- C05 live: one line per fogged tile under the cursor was noise; keep construction text only.
+        if shown and hasWork then tipLog(x,y,"fog","work") end
         return
     end
     local plot=Map.GetPlot(x,y)
@@ -271,6 +274,17 @@ local function readTip(me)
     if why then
         note("owner-mismatch")
         tipLog(x,y,"owner_mismatch",why)
+        return
+    end
+    -- The tooltip keeps the previous tile's text until it refreshes (C05 live: campus text
+    -- from fogged (15,25) read at the visible city centre). The visible tile must carry the label.
+    local w=plot.GetWonderType and plot:GetWonderType()
+    local d=plot.GetDistrictType and plot:GetDistrictType()
+    local row
+    if w and w>=0 then row=GameInfo.Buildings[w]
+    elseif d and d>=0 and not plot:IsCity() then row=GameInfo.Districts[d] end
+    if not row or quote(row.Name)~=c then
+        tipLog(x,y,"plot_mismatch",row and "label" or "none")
         return
     end
     -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
@@ -365,12 +379,15 @@ end
 local function pollPantheon(me)
     local ok,value,why,chosen=pcall(pantheon,me)
     if not ok then note("pantheon-error") value,why,chosen="null","error",nil end
-    if value~=lastPantheon then
+    -- The reason is part of the state: Close() fires before the pantheon is founded,
+    -- so "closed" is followed by "chosen" (C05 live missed the second line).
+    local key=value=="null" and "null:"..tostring(why) or value
+    if key~=lastPantheon then
         if lastPantheon or value~="null" then
             if value=="null" then event('"pantheon":null,"why":"'..why..'"')
             else event('"pantheon":'..value) end
         end
-        lastPantheon=value
+        lastPantheon=key
     end
     -- Own choice, once, when it changes after load. A save loaded with a pantheon prints nothing.
     if chosen then
