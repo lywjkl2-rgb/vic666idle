@@ -1,4 +1,4 @@
-"""G08 integration. Only public facts available by the decision turn are eligible."""
+"""G08/G09 integration. Only public facts available by the decision turn are eligible."""
 from dataclasses import replace
 
 
@@ -21,6 +21,9 @@ def settler_cost_std(number):
 
 def adjust_candidate(candidate, snapshot):
     """Match explicit candidate IDs or localized labels. Completion takes priority."""
+    if snapshot.get("agoge_active") and candidate.choice_id in (
+            "warrior", "spearman", "swordsman", "archer", "slinger"):
+        candidate = replace(candidate, yield_eff=candidate.yield_eff * 1.5)
     if candidate.choice_id == "settler":
         number = snapshot.get("settler_number")
         if number is not None:
@@ -72,6 +75,9 @@ class PublicContext:
         self.last_turn = -1
         self.trained = 0
         self.from_start = False
+        self.policies = {}
+        self.flags = {}
+        self.disaster_until = -1
 
     def observe(self, event):
         turn, kind = event["turn"], event["kind"]
@@ -85,6 +91,31 @@ class PublicContext:
             x, y = event.get("x"), event.get("y")
             if all(type(n) is int and n >= 0 for n in (x, y)):
                 self.cities.add((x, y))
+                return f"{turn}턴 도시 위치 확인 · 주둔지 거리 재계산"
+        elif kind == "policy_changed" and type(event.get("slot")) is int:
+            before = self.flags.get("agoge_active", False)
+            self.policies[event["slot"]] = name
+            active = any(v in ("아고게", "Agoge") for v in self.policies.values())
+            self.flags["agoge_active"] = active
+            if before != active:
+                return f"{turn}턴 아고게 " + ("적용" if active else "해제")
+        elif kind == "government_changed":
+            self.flags["oligarchy_active"] = (event.get("type") == "GOVERNMENT_OLIGARCHY"
+                                               or name in ("과두제", "Oligarchy"))
+            return f"{turn}턴 정부 변경 · {name or '이름 미확인'}"
+        elif (kind == "envoy_changed" and event.get("other_name") in
+              ("모헨조다로", "Mohenjo-Daro", "Mohenjo-daro") and type(event.get("suzerain")) is bool):
+            self.flags["suzerain_mohenjo"] = event["suzerain"]
+            return f"{turn}턴 모헨조다로 종주국 상태 갱신"
+        elif kind == "notification":
+            notice, text = str(event.get("ntype")), str(event.get("text"))
+            if notice == "NOTIFICATION_DISCOVER_RESOURCE" and (
+                    "철 자원" in text or "Iron" in text.split()):
+                self.flags["iron_discovered"] = True
+                return f"{turn}턴 철 발견 · 철제 기술 가치 +5"
+            if notice == "NOTIFICATION_FIRE_ENDS" or notice.startswith("NOTIFICATION_VOLCANO_ERUPTS"):
+                self.disaster_until = turn + int(event.get("my_turn") is False)
+                return f"{turn}턴 재해 알림 · 산출 변화량 미확인"
         elif kind == "diplo_state" and type(event.get("other_id")) is int:
             owner = str(event["other_id"])
             if event.get("state_type") == "DIPLO_STATE_DECLARED_FRIEND" and not event.get("war"):
@@ -122,7 +153,9 @@ class PublicContext:
     def snapshot(self, turn, city_count):
         if turn < self.last_turn:
             return {}
-        data = dict(declared_friends=list(self.friends), barbarian_battles=self.battles,
+        data = dict(g09=True, known_cities=list(self.cities), **self.flags,
+                    disaster_yields_unknown=turn <= self.disaster_until,
+                    declared_friends=list(self.friends), barbarian_battles=self.battles,
                     completed=sorted(self.completed), boosted=sorted(self.boosted))
         if self.from_start:
             data["settler_number"] = self.trained + 1

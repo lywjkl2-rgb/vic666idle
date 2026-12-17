@@ -643,7 +643,7 @@ def evaluate_barbarian_outposts(
     baseline_recon_score: float = 6.00,
     baseline_settler_score: float = 5.50,
 ) -> List[ActionScore]:
-    """Rank outpost responses using the G02 baseline or G07 threat calibration.
+    """Rank outpost responses using the G02 baseline or G07/G09 threat calibration.
 
     Strictly prohibits inferring an outpost from barbarian unit sightings alone.
     """
@@ -716,6 +716,9 @@ def evaluate_barbarian_outposts(
             v_clear = 8.0 if o.military_tradition_boosted else 14.0
             if o.dist_city is None:
                 w_city = 0.0
+            elif calibration == "G09":
+                # Experimental fit to G09 examples. Interpolate distance 5, clamp endpoints.
+                w_city = (12.67, 8., 6.5, 5., 3.5, 2.)[max(3, min(8, math.ceil(o.dist_city))) - 3]
             elif o.dist_city <= 5:
                 w_city = 10.0
             elif o.dist_city <= 8:
@@ -737,7 +740,7 @@ def evaluate_barbarian_outposts(
             )
             r = max(.20, (.85 if fog else 1.) - .10 * (current_turn - o.last_seen_turn))
             t_resp = max(1, o.t_resp)
-            if calibration == "G07" or fog:
+            if calibration in ("G07", "G09") or fog:
                 # G07 compares threat alone. Bound the combined extra pressure at eight.
                 value = w_city + min(8., w_civ + w_act)
                 detail = f"위협 {value:.2f}" if o.dist_city is not None else "도시 거리 미확인"

@@ -66,6 +66,12 @@ def describe(event):
         parts.append("종주국")
     if event["kind"] == "governor_assigned" and event.get("established") is False:
         parts.append("부임 중")
+    if event["kind"] == "envoy_changed" and event.get("suzerain") is False:
+        parts.append("종주국 아님")
+    if event["kind"] == "governor_assigned" and event.get("established") is True:
+        parts.append("부임 완료")
+    if event["kind"] == "tile_acquired":
+        parts.append("획득 원인 미확인")
     if event["kind"] == "policy_changed":
         sources = {"event": "정책 이벤트", "government": "정부 변경",
                    "turn_end": "턴 종료 비교", "turn_start": "턴 시작 비교"}
@@ -250,7 +256,7 @@ class JournalCollector(Collector):
 
 
 class LiveCollector(JournalCollector):
-    """G08 screen only. Journal comparison still reads the original Scout and C01 data."""
+    """G09 screen only. Journal comparison still reads the original Scout and C01 data."""
     def reset(self):
         super().reset()
         self.context = PublicContext()

@@ -366,13 +366,22 @@ def adapt_c03_outposts(snapshot, *, allow_fog_tooltip=True):
         cleared = item.get("cleared", False) or not item.get("exists", True)
         stale = last < turn and not cleared
         distance = item.get("dist_city")
-        if (distance is None or distance < 0) and snapshot.get("self_cities"):
-            distance = min(g08.hex_distance((x, y), city, snapshot.get("map_width"))
-                           for city in snapshot["self_cities"])
+        # Partial coordinates can shorten an observed distance, never fill a missing one.
+        complete = snapshot.get("self_cities", ())
+        coords = complete or snapshot.get("known_cities", ())
+        distances = [distance] if distance is not None and distance >= 0 else []
+        if complete or distances:
+            for city in coords:
+                if isinstance(city, dict):
+                    if city["founded_turn"] > turn:
+                        continue
+                    city = city["coord"]
+                distances.append(g08.hex_distance((x, y), city, snapshot.get("map_width")))
+        distance = min(distances, default=None)
         result.append(BarbarianOutpostObservation(
             outpost_id=f"camp_{x}_{y}", dist_city=distance,
             dist_civilian=item.get("dist_civilian"), scout_alerted=item.get("scout_alerted", False),
-            combat_units_seen=item.get("combat_units_seen", 0), t_resp=item.get("t_resp", 5),
+            combat_units_seen=item.get("combat_units_seen", 0), t_resp=item.get("t_resp", 4 if snapshot.get("g09") else 5),
             source_type="stale_memory" if stale else source,
             last_source=item.get("last_source", source), last_seen_turn=last,
             first_seen_turn=item.get("first_seen_turn", last), cleared=cleared, exists=not cleared))
@@ -438,6 +447,26 @@ def evaluate_c03_snapshot(
     outposts, loose_units = adapt_c03_outposts(snapshot, allow_fog_tooltip=allow_fog_tooltip)
     uncertainties = list(site_uncertainties) + list(village_uncertainties)
 
+    if snapshot.get("disaster_yields_unknown") or snapshot.get("disaster_fertilized_tiles_unverified"):
+        note = "재해 후 산출 변화량 미확인 · 실제 산출 확인 전 점수 유지"
+        uncertainties.append(note)
+        site_lines.append(note)
+    bonuses = {}
+    if snapshot.get("oligarchy_active"):
+        site_lines.append("과두제 · 전사·창병·검사 기본 가치 +15% (시험)")
+        bonuses.update({c.choice_id: round(c.v_base * .15, 2) for c in candidates
+                        if c.choice_id in ("warrior", "spearman", "swordsman")})
+    if snapshot.get("agoge_active"):
+        site_lines.append("아고게 · 전사·창병·검사·투석병사·궁수 생산력 ×1.5")
+    if snapshot.get("suzerain_mohenjo") and (snapshot.get("settler_number") or 0) >= 3:
+        bonuses["settler"] = 4.
+        site_lines.append("모헨조다로 종주국 · 세 번째 이후 개척자 가치 +4 (시험)")
+    if snapshot.get("iron_discovered"):
+        bonuses["iron_working"] = 5.
+        site_lines.append("철 발견 · 철제 기술 가치 +5 (시험)")
+    if bonuses:
+        facts.append(ObservationFact("self", "G09", "direct_vision", turn, turn, modifiers=bonuses))
+
     early = (
         tuple(
             evaluate_early_choices(
@@ -459,7 +488,7 @@ def evaluate_c03_snapshot(
         evaluate_barbarian_outposts(
             current_turn=turn,
             difficulty=difficulty,
-            outposts=outposts, calibration="G07",
+            outposts=outposts, calibration="G09" if snapshot.get("g09") else "G07",
             barbarian_units_seen_without_outpost=loose_units,
         )
     )

@@ -138,17 +138,17 @@ def check():
             monitor.feed(b'VIC666S|{"v":2,"turn":18,"visible":1,"revealed":1,"contacts":[],'
                          b'"sites":[],"lands":[],"points":[[1,2,"camp",6]],"hint":null}')
             if ("tech_boost" not in monitor.journal.kinds or
-                    not any(a.action_id == "camp_1_2" and a.score == 1.05
+                    not any(a.action_id == "camp_1_2" and a.score == 1.31
                             for a in monitor.last_evaluation.outpost_actions)):
-                raise RuntimeError("T07.3 유레카·주둔지 검산 실패")
+                raise RuntimeError("T07.4 유레카·주둔지 검산 실패")
             monitor.feed(b'VIC666J|{"v":1,"turn":18,"kind":"promotion_ready","unit_id":9}')
             monitor.feed(b'VIC666J|{"v":1,"turn":18,"kind":"combat","side":"defender",'
                          b'"src":"combat","attacker":"Barbarian Horseman"}')
             if ("promotion_ready" not in monitor.journal.kinds or not any(
                     fact.fact_key == "barbarian_pressure" and fact.modifiers.get("archer") == 4
                     for fact in monitor.last_evaluation.observations)):
-                raise RuntimeError("T07.3 진급 가능·기마 위협 검산 실패")
-    print("T07.3 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
+                raise RuntimeError("T07.4 진급 가능·기마 위협 검산 실패")
+    print("T07.4 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
 
 
 def dump_turns(database):
@@ -197,7 +197,7 @@ def _watch(path, database, limit, *, skip_existing):
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
         reader = Reader(LiveCollector(db, database.parent, allow_fog_tooltip=enabled))
-        print("T07.3 · G08 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        print("T07.4 · G09 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)
