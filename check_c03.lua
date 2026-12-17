@@ -36,9 +36,13 @@ Map.GetPlot=function(x,y)
         GetImprovementType=function() if broken then error("fixture") end return x==0 and imp or camp end,
         IsCity=val(false),GetDistrictID=val(-1),GetDistrictType=val(x==0 and 3 or -1)}
 end
+local done=false                                             -- C06.1: district completion on the map
 Cities.GetPlotPurchaseCity=val({GetOwner=function() return cityOwner end,GetName=val("스털링"),
-    GetDistricts=val({IsComplete=val(false)})})
+    GetDistricts=val({IsComplete=function() return done end})})
 GameInfo.Districts[3].InternalOnly=0
+GameInfo.Districts[3].DistrictType="DISTRICT_CAMPUS"
+GameInfo.Districts[5]={Name="도심",DistrictType="DISTRICT_CITY_CENTER"}
+GameInfo.Buildings[4].IsWonder=true
 local cursorId=0
 UI={GetCursorPlotID=function() return cursorId end}
 local panel,can,chosen,reads,chooserCtl=false,false,-1,0,true
@@ -83,7 +87,7 @@ local function evtick(n)
 end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C06"')==1)
+assert(count('"version":"C06.1"')==1)
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -226,7 +230,7 @@ local byIndex=0
 Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
 cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
 Events.LoadScreenClose.fn()
-assert(count('"turn":5,"version":"C06"')==1)
+assert(count('"turn":5,"version":"C06.1"')==1)
 assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
 assert(hide.set==1 and hide.hidden==false)
 evtick(5)
@@ -298,6 +302,66 @@ assert(count('"turn":6,"work"')==2)
 assert(hiddenReads==0)
 assert(has(out[#out],'"hint":null') and has(out[#out],'"sites":[]'))
 visible,revealed,tipText=true,true,TEXT
+
+-- C06.1 (C06 live, turn 19): a completed campus has no "(건설 중)" text.
+turn=7
+local DONE="소유자: 로마(스털링)[NEWLINE]------------------[NEWLINE]캠퍼스[NEWLINE]2[ICON_Science]과학"
+done=true
+cursorId,tipText=1,"초원"
+Events.LocalPlayerTurnBegin.fn()
+evtick(2)
+-- Visible: accepted as site_complete, kept out of hint, sites says complete.
+cursorId,tipText=0,DONE
+evtick(6)
+assert(count('"turn":7,"tip":[0,0,"matched",""]')==1)
+assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)
+assert(has(out[#out],'"hint":null') and has(out[#out],'"district","캠퍼스",true'))
+-- Tooltip and tile disagree on completion: rejected both ways.
+cursorId,tipText=1,"초원"
+evtick(2)
+cursorId,tipText=0,TEXT                                     -- construction text, completed tile
+evtick(6)
+assert(count('"turn":7,"tip":[0,0,"plot_mismatch","complete"]')==1)
+done=false
+cursorId,tipText=1,"초원"
+evtick(2)
+cursorId,tipText=0,DONE                                     -- completed text, tile under construction
+evtick(6)
+assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"site_complete"]')==1)  -- no second line
+assert(count('"turn":7,"tip":[0,0,"matched",""]')==1)
+done=true
+-- Two different names on one tooltip are not guessed.
+cursorId,tipText=1,"초원"
+evtick(2)
+cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]캠퍼스[NEWLINE]피라미드"
+evtick(4)
+assert(count('"turn":7,"tip":[0,0,"parse_fail","multi"]')==1)
+-- City centre name is not a work label.
+cursorId,tipText=1,"초원"
+evtick(2)
+cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]도심"
+evtick(4)
+assert(count('"turn":7,"tip":[0,0,"no_work",""]')==1)
+-- Revealed fog: completed campus -> fog_complete once; pillaged and plain text stay silent.
+visible=false
+hiddenReads=0
+Events.PlotVisibilityChanged.fn()
+cursorId,tipText=1,"초원"
+evtick(2)
+cursorId,tipText=0,DONE
+evtick(6)
+assert(count('"turn":7,"tip":[0,0,"fog_matched",""]')==1)
+assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"fog_complete"]')==1)
+evtick(6)
+assert(count('"turn":7,"work":[1,0,0,"캠퍼스",2,"fog_complete"]')==1)
+cursorId,tipText=1,"소유자: 로마(스털링)[NEWLINE]캠퍼스 (약탈됨)"
+evtick(6)
+cursorId,tipText=0,"소유자: 로마(스털링)[NEWLINE]초원"
+evtick(6)
+assert(count('"turn":7,"tip":[1,0,"fog')==0 and count('"turn":7,"tip":[1,0,"parse_fail')==0)
+assert(count('"turn":7,"tip":[0,0,"fog_stale')==0 and count('"turn":7,"work"')==2)
+assert(hiddenReads==0 and has(out[#out],'"hint":null'))
+visible,done,tipText=true,false,TEXT
 
 -- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
 assert(count('"fog",""]')==0)

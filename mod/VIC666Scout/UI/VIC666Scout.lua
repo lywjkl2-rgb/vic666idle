@@ -7,7 +7,10 @@
 --      logged (closed -> chosen), fog logged only under construction text.
 -- C06: revealed fog (IsRevealed, not IsVisible) construction tooltips are read from the on-screen
 --      text only and printed as work status "fog_tooltip"; unexplored plots have no tooltip.
-local VERSION = "C06"
+-- C06.1 (C06 live, turn 19): a completed district has no "(건설 중)" text, so the fogged
+--      Stirling campus printed nothing. Completed district and wonder names are matched against
+--      GameInfo and printed as "fog_complete" / "site_complete"; hint stays construction only.
+local VERSION = "C06.1"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -213,12 +216,58 @@ local function normalize(text)
         :gsub("\239\187\191",""):gsub("\194\160"," "))
 end
 
--- Construction text -> quoted civ, city, label and science (number or nil).
--- Logs the parse stage and returns nil when the text is not a construction tooltip.
-local function parseTip(text,x,y)
+-- C06.1: names the tooltip prints for a completed district or wonder, from GameInfo.
+-- City centres and internal-only districts are left out.
+local workNames
+local function each(t,fn)
+    if type(t)~="table" then return end
+    local ok,it=pcall(function() return t() end)
+    if ok and type(it)=="function" then
+        for row in it do fn(row) end
+    else
+        for _,row in pairs(t) do if type(row)=="table" then fn(row) end end
+    end
+end
+local function names()
+    if workNames then return workNames end
+    workNames={}
+    local function add(row)
+        local ok,s=pcall(Locale.Lookup,row.Name)
+        if ok and type(s)=="string" and #s>0 then workNames[s]=true end
+    end
+    each(GameInfo.Districts,function(row)
+        if row.DistrictType~="DISTRICT_CITY_CENTER" and row.InternalOnly~=true and row.InternalOnly~=1 then add(row) end
+    end)
+    each(GameInfo.Buildings,function(row)
+        if row.IsWonder==true or row.IsWonder==1 then add(row) end
+    end)
+    return workNames
+end
+
+-- Work label and completion from normalized tooltip text; no logging.
+-- "<name> (건설 중)" -> false; a line that is exactly a district or wonder name -> true.
+-- A pillaged district ("<name> (약탈됨)") matches neither. Two different names -> nil,nil,"multi".
+local function extractWork(text)
     local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
+    if work then return work,false end
+    local set,found=names(),nil
+    for line in text:gmatch("[^\n]+") do
+        local s=line:match("^%s*(.-)%s*$")
+        if set[s] then
+            if found and found~=s then return nil,nil,"multi" end
+            found=s
+        end
+    end
+    if found then return found,true end
+end
+
+-- Work text -> quoted civ, city, label, science (number or nil) and completion.
+-- Logs the parse stage and returns nil when the text names no district or wonder.
+local function parseTip(text,x,y)
+    local work,complete,bad=extractWork(text)
     if not work then
-        if text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
+        if bad then tipLog(x,y,"parse_fail",bad)
+        elseif text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
         else tipLog(x,y,"no_work","") end
         return
     end
@@ -238,7 +287,7 @@ local function parseTip(text,x,y)
             science=n
         end
     end
-    return a,b,c,tonumber(science)
+    return a,b,c,tonumber(science),complete
 end
 
 -- C06: owner id from the tooltip's civilization name, among players already met.
@@ -288,7 +337,8 @@ local function readTip(me)
     local raw=ctl and ctl:GetText()
     if id~=tipCursor then prevText,tipCursor=lastText,id end
     lastText=raw
-    local hasWork=type(raw)=="string" and raw:find("(건설",1,true)~=nil
+    -- Construction text, or (C06.1) a completed district or wonder name.
+    local hasWork=type(raw)=="string" and extractWork(normalize(raw))~=nil
     local vis=PlayersVisibility[me]
     if not vis:IsVisible(x,y) then
         note("fog")
@@ -299,14 +349,14 @@ local function readTip(me)
         if not (shown and hasWork) then return end
         -- C06: revealed fog. The tooltip shows the plot's current state; read only that text.
         if raw==prevText then tipLog(x,y,"fog_stale","") return end
-        local a,b,c,science=parseTip(normalize(raw),x,y)
+        local a,b,c,science,complete=parseTip(normalize(raw),x,y)
         if not a then return end
         local owner=ownerByName(me,a)
         if owner==me then tipLog(x,y,"not_foreign","own") return end
         if not owner then tipLog(x,y,"fog_owner_unknown","") return end
         tipStage="candidate"
         return {value="["..a..","..b..","..c.."]",id=id,owner=owner,
-            label=c,science=science,x=x,y=y,fog=true}
+            label=c,science=science,x=x,y=y,fog=true,complete=complete}
     end
     local plot=Map.GetPlot(x,y)
     local owner=plot:GetOwner()
@@ -324,7 +374,7 @@ local function readTip(me)
     if not shown then note("hidden") tipStage="hidden" return end
     if type(raw)~="string" or raw=="" then tipLog(x,y,"text_empty","") return end
     note("text")
-    local a,b,c,science=parseTip(normalize(raw),x,y)
+    local a,b,c,science,complete=parseTip(normalize(raw),x,y)
     if not a then return end
     local owning=Cities.GetPlotPurchaseCity(plot)
     local why
@@ -348,9 +398,20 @@ local function readTip(me)
         tipLog(x,y,"plot_mismatch",row and "label" or "none")
         return
     end
+    -- C06.1: the visible tile must also agree on completion.
+    local actual
+    if w and w>=0 then actual=plot:IsWonderComplete()
+    else
+        local ds=owning:GetDistricts()
+        actual=ds and ds:IsComplete(d,plot:GetIndex())
+    end
+    if type(actual)=="boolean" and actual~=complete then
+        tipLog(x,y,"plot_mismatch","complete")
+        return
+    end
     tipStage="candidate"
     return {value="["..a..","..b..","..c.."]", id=plot:GetIndex(),owner=owner,
-        label=c,science=science,x=x,y=y}
+        label=c,science=science,x=x,y=y,complete=complete}
 end
 
 -- C06: fog_tooltip work lines already printed this turn, by tile, text and science.
@@ -363,6 +424,7 @@ local function sampleTip(me,dt)
     if not ok then note("error") tipStage="error" t=nil end
     local same=t and candidate and candidate.id==t.id and candidate.owner==t.owner
         and candidate.value==t.value and candidate.science==t.science and candidate.fog==t.fog
+        and candidate.complete==t.complete
     if same then
         held=held+dt
         t.accepted=candidate.accepted
@@ -382,11 +444,12 @@ local function sampleTip(me,dt)
             t.accepted=true
             if t.fog then
                 tipLog(t.x,t.y,"fog_matched","")
-                local key=t.id..":"..t.value..":"..tostring(t.science)
+                local key=t.id..":"..t.value..":"..tostring(t.science)..":"..tostring(t.complete)
                 if not fogSent[key] then
                     fogSent[key]=true
-                    event(string.format('"work":[%d,%d,%d,%s,%s,"fog_tooltip"]',
-                        t.owner,t.x,t.y,t.label,t.science and tostring(t.science) or "null"))
+                    event(string.format('"work":[%d,%d,%d,%s,%s,"%s"]',
+                        t.owner,t.x,t.y,t.label,t.science and tostring(t.science) or "null",
+                        t.complete and "fog_complete" or "fog_tooltip"))
                 end
             else
                 tipLog(t.x,t.y,"matched","")
@@ -394,6 +457,7 @@ local function sampleTip(me,dt)
         end
         note("matched")
         -- hint and sites stay current-sight only; fog observations are the work line above.
+        -- A visible completed candidate returns its value for the work line; scan keeps it out of hint.
         if t.fog then return "null" end
         return t.value
     end
@@ -517,7 +581,9 @@ local function scan()
                 if hint~="null" and plot:GetIndex()==candidate.id then
                     local status="tooltip-only"
                     if ok and item then
-                        status=item:find(","..candidate.label..",false]",1,true) and "site" or "conflict"
+                        local done=candidate.complete==true
+                        status=item:find(","..candidate.label..","..tostring(done).."]",1,true)
+                            and (done and "site_complete" or "site") or "conflict"
                     end
                     note(status)
                     local detail=string.format('VIC666C03|{"turn":%d,"work":[%d,%d,%d,%s,%s,"%s"]}',
@@ -530,12 +596,15 @@ local function scan()
         end
     end
     if hint=="null" then lastDetail=nil end
+    -- C06.1: hint keeps its C03 meaning, a foreign construction under the cursor.
+    local hintOut=hint
+    if hint~="null" and candidate and candidate.complete then hintOut="null" end
     publishChanges(turn,changes,visibleNow)
     local rows={}
     for _,v in pairs(lands) do table.insert(rows,v) end
     table.sort(rows)
     local line = string.format('VIC666S|{"v":2,"turn":%d,"visible":%d,"revealed":%d,"contacts":[%s],"sites":[%s],"lands":[%s],"points":[%s],"hint":%s}',
-        turn,visible,revealed,table.concat(contacts,","),table.concat(sites,","),table.concat(rows,","),table.concat(points,","),hint)
+        turn,visible,revealed,table.concat(contacts,","),table.concat(sites,","),table.concat(rows,","),table.concat(points,","),hintOut)
     if line ~= last then print(line) last = line end
     pollPantheon(me)
 end
