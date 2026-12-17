@@ -1,15 +1,15 @@
 # Civ6 Strategist · vic666idle
 
-문명 VI에서 플레이어가 실제로 확인한 정보를 바탕으로 전략 선택과 그 근거를 한국어로 안내하는 로컬 도구입니다. 현재 **T07.2 Windows 시험판**은 턴별 행동을 자동으로 기록하고 정찰·도시 수 기록과 대조합니다.
+문명 VI에서 플레이어가 실제로 확인한 정보를 바탕으로 전략 선택과 그 근거를 한국어로 안내하는 로컬 도구입니다. 현재 **T07.3 Windows 시험판**은 턴별 행동을 자동으로 기록하고 정찰·도시 수 기록과 대조합니다.
 
-**[T07.2 Windows ZIP 다운로드](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/dist/T07.2/vic666idle-T07.2-Windows.zip?raw=true)** · [통합 소스](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal) · [진행 상황과 다음 검증](docs/HANDOFF.md)
+**[T07.3 Windows ZIP 다운로드](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/dist/T07.3/vic666idle-T07.3-Windows.zip?raw=true)** · [통합 소스](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal) · [진행 상황과 다음 검증](docs/HANDOFF.md)
 
 기본 브랜치 `main`에는 프로젝트 문서가 있습니다. 실행하려면 위 ZIP을 받으세요. Windows용 Steam 문명 VI의 몰려드는 폭풍 싱글플레이를 기준으로 개발 중입니다.
 
 ## 첫 실행과 업데이트
 
 1. 게임을 종료하고 ZIP 전체를 새 폴더에 풉니다. `START.cmd`를 실행합니다. 전용 Python 설치 안내가 뜨면 **Y**를 눌러 다운로드와 파일 검증을 진행합니다.
-2. **5번**을 선택하고 감시창을 열어 둡니다. 실행기가 기존 C07·C07.1과 C06.1·C06.2 원본을 인식하면 백업한 뒤 갱신합니다. 직접 수정한 파일은 덮어쓰지 않습니다.
+2. **5번**을 선택하고 감시창을 열어 둡니다. 실행기가 기존 C07·C07.1·C07.2와 C06.1·C06.2 원본을 인식하면 백업한 뒤 갱신합니다. 직접 수정한 파일은 덮어쓰지 않습니다.
 3. 게임의 추가 콘텐츠에서 **VIC666 Collector (C01)**, **VIC666 Scout (C03)**, **VIC666 Journal (C07)** 세 모드를 켜고 싱글플레이를 시작합니다. 모드 목록의 이름은 업데이트 후에도 같습니다.
 4. 마지막 턴 기록이 감시창에 표시되면 **Ctrl+C**를 한 번 누르고 덤프 저장 완료 문구를 기다립니다. 창을 강제로 닫으면 덤프가 생성되지 않을 수 있습니다.
 
@@ -31,10 +31,12 @@
 
 ## 검증 현황과 참여 방법
 
-T07.1의 14~24턴 로그 55줄을 재생해 자동 대조 대상 5건이 모두 일치했습니다. T07.2에는 시설 건설, 정책 변경 출처, 기술 유레카·사회제도 영감, 연구·사회제도 완료 기록을 추가했습니다. 새 이벤트는 다음 Windows 실기에서 확인해야 합니다.
+T07.2의 14~24턴 일지 79줄이 모두 해석됐고 자동 대조 대상 8건이 일치했습니다. T07.3은 내 알림, 재난, 진급 가능 상태와 유닛 번호를 추가합니다. 이 세 이벤트는 Windows 실기 확인이 남아 있습니다. 호위 대형 전용 이벤트는 지원하지 않습니다.
 
-정찰 평가에는 성지, 문명별 지구 합산 상한, 다산 제의와 주둔지 관측 출처를 반영합니다. 안개 속 주둔지까지의 거리가 확인되지 않으면 대응 점수를 보류합니다. [담당별 최신 제출물](docs/submissions/README.md)에서 변경 근거를 확인하세요.
+G08은 선포된 친선관계와 야만인 기마 위협을 구분합니다. 안개 주둔지까지의 거리는 내 도시 좌표가 충분할 때만 계산합니다. 중간 로드에서 확인할 수 없는 도시와 이전 개척자 생산 이력은 추측하지 않습니다.
 
-[검증 보고서](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.2.md) · [통합 브랜치 역할·위임 규칙](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/AGENTS.md) · [제출 방법](docs/submissions/README.md) · [초기 설계](docs/ARCHITECTURE.md)
+[Claude 수집 지침](docs/CLAUDE.md) · [Gemini 평가 지침](docs/GEMINI.md) · [담당별 제출물](docs/submissions/README.md)
+
+[검증 보고서](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.3.md) · [통합 브랜치 역할·위임 규칙](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/AGENTS.md) · [제출 방법](docs/submissions/README.md) · [데이터 구조](docs/ARCHITECTURE.md)
 
 초기 전략 실험은 빠름·온라인 속도와 황제·불멸자·신 난이도의 정복 승리를 대상으로 합니다. 실제 게임에서는 조언만 제공하며 미탐험 타일, 미접촉 상대의 정체, 비공개 생산 목록은 수집하지 않습니다.

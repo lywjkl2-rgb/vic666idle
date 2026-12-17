@@ -1,22 +1,25 @@
 # 진행 상황과 인수인계
 
-**[T07.2 Windows 시험판](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/dist/T07.2/vic666idle-T07.2-Windows.zip?raw=true)** · [실행 순서](../README.md) · [검증 보고서](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.2.md)
+**[T07.3 Windows 시험판](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/dist/T07.3/vic666idle-T07.3-Windows.zip?raw=true)** · [실행 순서](../README.md) · [검증 보고서](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.3.md)
 
 ## 통합 상태
 
-실행 코드는 `t07-journal`에 있습니다. [Claude 556adfe](https://github.com/lywjkl2-rgb/vic666idle/commit/556adfe596a7e67bc3f1f592a0113aad3de5c441)와 [Gemini e7bccc6](https://github.com/lywjkl2-rgb/vic666idle/commit/e7bccc65b2fb9049f3fe98ebc6516ddc543fa70b)를 확인했습니다. Claude 변경을 병합하고 Gemini의 설계를 Python에 구현했습니다.
+실행 코드는 [t07-journal](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal)에 있습니다. [Claude C07.3](https://github.com/lywjkl2-rgb/vic666idle/commit/6be6164ec0991e865a5f59e69438a36dbc26e914)을 병합하고 [Gemini G08](https://github.com/lywjkl2-rgb/vic666idle/commit/84da6a218a666cb4816a791018408135b25fcb62) 설계를 Python 실행기에 연결했습니다.
 
-- **실기 자료 재생**에서 C07.1 일지 55줄, 대조 5건 일치, 형식 거부 0건입니다. 시설·정책·영감 등은 이 대조 범위 밖입니다. 17턴의 주둔지 툴팁 누락 원인은 아직 확인되지 않았습니다.
-- **G07 재검산**에서 캠퍼스가 22턴에도 보였고 17턴의 과학은 완공 전 예상치였습니다. 23턴 지구 합계는 궁수 +4.94, 문자 +4.37, 개척자 +2.46입니다. 24턴 직접 관측한 주둔지의 대응 점수는 1.05입니다.
-- **제한**이 있습니다. 환대 선택 자체는 기록하지 않습니다. 교전 압박은 상대가 야만인임이 독립적으로 확인된 입력에서만 계산합니다. 안개 관측만으로 거리를 알 수 없으면 점수를 보류합니다.
+[전체 구조](ARCHITECTURE.md) · [Claude 지침](CLAUDE.md) · [Gemini 지침](GEMINI.md)
+
+- T07.2 실기 14~24턴의 DB 무결성 정상, 턴 11개, 정찰 64개, 충돌 0건입니다. 일지 79줄을 읽었고 대조 8건이 일치했습니다. 정책 교체는 18턴 종료 시점에 확인됐습니다.
+- 친선 선포는 메모 22턴과 달리 로그에 21턴으로 기록됐습니다. 연구원 진급은 22턴입니다. 23턴 세 번째 도시 건설은 24턴 도시 수 증가와 맞았습니다.
+- 범람, 호위 대형, 정찰병 진급 가능 시점은 이전 일지로 확인할 수 없습니다. 경험치 증가량과 진급 가능 상태, 실제 진급을 구분합니다.
+- 16턴 안개 주둔지 관측과 19턴 직접 시야 복귀를 확인했습니다. 이전 턴에 미래 거리나 도시 좌표를 사용하지 않습니다.
 
 ## 다음 Windows 실기
 
-- [ ] 게임을 종료한 상태에서 5번으로 설치합니다. 세 모드를 켜고 `VIC666 Journal build C07.2`와 `missing event` 유무를 확인합니다.
-- [ ] 내 농장·광산 건설과 정책 교체를 확인합니다. 정책 이벤트가 없으면 턴 종료·시작 비교로 기록되는지 봅니다.
-- [ ] 정치 철학 영감과 청동 기술 유레카를 완료 이벤트와 구분합니다. 생산 완료 한 건이 중복되지 않는지 봅니다.
-- [ ] 탐험한 안개 주둔지에 커서를 올리고 `seen camp` 또는 `fog_point_miss`가 남는지 확인합니다. 직접 시야 복귀와 소멸 후 점수도 대조합니다.
-- [ ] Ctrl+C 종료 후 개인 폴더의 일지와 덤프 갱신을 확인합니다. 재내보내기는 7번입니다. 발생하지 않은 사건은 미실행으로 표시합니다.
+- [ ] 게임 종료 후 새 ZIP에서 5번으로 설치하고 감시창의 C07.3 빌드와 이벤트 미지원 메시지를 확인합니다.
+- [ ] 범람·폭풍이 발생하면 내 알림과 무작위 사건의 턴을 화면과 대조합니다. 중복 알림이나 공개되지 않은 사건이 표시되는지 확인합니다.
+- [ ] 같은 유닛 번호로 진급 가능과 진급 선택을 비교합니다. 호위 대형은 별도 메모합니다.
+- [ ] 친선 보정이 해당 상대에게만 적용되는지, 기마 위협이 교전 턴과 이후 두 턴에만 반영되는지 확인합니다.
+- [ ] Ctrl+C 후 일지와 전체 구간 덤프의 갱신을 확인합니다. 발생하지 않은 사건은 미실행으로 남깁니다.
 
 ## 담당과 자료 관리
 
@@ -29,3 +32,5 @@ Claude는 Lua 수집과 이벤트 확인, Gemini는 전략 평가와 사례 검�
 [초기 작업과 제출 이력](https://github.com/lywjkl2-rgb/vic666idle/blob/1f2a0d352348ffee360adf2d2cdab35087a17101/docs/HANDOFF.md) · [T01~T07.1 통합 이력과 이전 체크리스트](https://github.com/lywjkl2-rgb/vic666idle/blob/1164191917b234410982bfa5aec0d779b4612716/docs/HANDOFF.md) · [이전 실행기별 안내](https://github.com/lywjkl2-rgb/vic666idle/blob/1164191917b234410982bfa5aec0d779b4612716/README.md)
 
 [T07.1 배포 당시 인수인계](https://github.com/lywjkl2-rgb/vic666idle/blob/48ac0f0066c42767664dd5137df0326f0770e704/docs/HANDOFF.md)
+
+[T07.2 배포 당시 인수인계](https://github.com/lywjkl2-rgb/vic666idle/blob/18b83e6b6cee603379e237aaf2b533d58a47c1f2/docs/HANDOFF.md)

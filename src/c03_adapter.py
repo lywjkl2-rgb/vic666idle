@@ -9,6 +9,7 @@ G01/G02 scoring engine without rewriting evaluation logic.
 from __future__ import annotations
 
 import math
+import g08
 from site_tracker import SiteObservationTracker, canonical, FOG, LABELS
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -161,17 +162,20 @@ def adapt_c03_sites_to_facts(
             detail = f" ({tip[3]})" if len(tip) >= 4 and tip[3] else ""
             tip_diagnostics.append(f"tip({tip[0]},{tip[1]}): {tip[2]}{detail}")
 
-    # Only independently confirmed, distinct barbarian battles qualify.
-    battles = {b["id"] for b in snapshot.get("barbarian_battles", ())
-               if b.get("direct_vision") is True and b.get("id") is not None
-               and turn - 2 <= b["turn"] <= turn}
-    if len(battles) >= 2:
+    modifiers = g08.pressure(snapshot.get("barbarian_battles", ()), turn)
+    if modifiers:
         facts.append(ObservationFact("self", "barbarian_pressure", "direct_vision", turn, turn,
-                                    modifiers={"discipline": 4., "slinger": 2.5}))
+                                    modifiers=modifiers))
+        if site_lines is not None:
+            site_lines.append("야만인 방어 보정 · 규율 +{discipline:.2f} · 투석병사 +{slinger:.2f}"
+                              .format(**modifiers) + f" · 궁수 +{modifiers.get('archer', 0.):.2f}")
 
+    friends = set(map(str, snapshot.get("declared_friends", ())))
     for contact in snapshot.get("contacts", ()):
         civ_id = str(contact["civ_id"])
         if contact.get("official_met"):
+            if contact.get("declared_friendship") is True:
+                friends.add(civ_id)
             facts.append(
                 ObservationFact(
                     entity_id=civ_id,
@@ -190,10 +194,15 @@ def adapt_c03_sites_to_facts(
     tracker = tracker or _snapshot_tracker(snapshot, allow_fog_tooltip)
     observations, warnings, fog, other = tracker.evaluate(turn, allow_fog_tooltip)
     facts.extend(observations)
+    if friends:
+        facts = [g08.apply_friendship_adjustment(f, friends) for f in facts]
     uncertainties.extend(warnings)
     tip_diagnostics.extend(fog)
     if site_lines is not None:
-        site_lines.extend(fog + other)
+        site_lines.extend(("친선 적용 전 · " if friends else "") + line for line in fog + other)
+        for (owner, choice), delta in district_adjustments(facts, turn).items():
+            if owner in friends:
+                site_lines.append(f"친선 적용 후 문명 {owner} · {LABELS.get(choice, choice)} {delta:+.2f}")
     return deduplicate_facts(facts), uncertainties, tip_diagnostics
 
 
@@ -356,8 +365,12 @@ def adapt_c03_outposts(snapshot, *, allow_fog_tooltip=True):
         last = item["last_seen_turn"]
         cleared = item.get("cleared", False) or not item.get("exists", True)
         stale = last < turn and not cleared
+        distance = item.get("dist_city")
+        if (distance is None or distance < 0) and snapshot.get("self_cities"):
+            distance = min(g08.hex_distance((x, y), city, snapshot.get("map_width"))
+                           for city in snapshot["self_cities"])
         result.append(BarbarianOutpostObservation(
-            outpost_id=f"camp_{x}_{y}", dist_city=item.get("dist_city"),
+            outpost_id=f"camp_{x}_{y}", dist_city=distance,
             dist_civilian=item.get("dist_civilian"), scout_alerted=item.get("scout_alerted", False),
             combat_units_seen=item.get("combat_units_seen", 0), t_resp=item.get("t_resp", 5),
             source_type="stale_memory" if stale else source,
@@ -431,7 +444,7 @@ def evaluate_c03_snapshot(
                 current_turn=turn,
                 speed=speed,
                 difficulty=difficulty,
-                candidates=candidates,
+                candidates=[g08.adjust_candidate(c, snapshot) for c in candidates],
                 observations=facts,
             )
         )

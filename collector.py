@@ -154,7 +154,9 @@ class Collector:
         cities = self.db.execute(
             "SELECT cities FROM turns WHERE segment=? AND turn<=? ORDER BY turn DESC LIMIT 1",
             (self.segment, d["turn"])).fetchone()
+        extra = options.pop("public_context", None)
         return c03_adapter.evaluate_c03_snapshot({
+            **(extra.snapshot(d["turn"], cities[0] if cities else None) if extra else {}),
             "c03_events": self.snapshot_events(d),
             "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
             "contacts": [{"civ_id": str(pid), "official_met": pid in met}

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import journal_extract as c07
 from collector import Collector, unique_object
+from g08 import PublicContext
 
 LABELS = dict(city_founded="도시 건설", district_added="지구 배치", prod_changed="생산 변경",
               prod_completed="생산 완료", hut_reward="부족 마을 보상", wonder_found="자연경관 발견",
@@ -40,7 +41,7 @@ def parse(payload):
             or not number(data.get("turn")) or data.get("kind") not in LABELS
             or type(data.get("my_turn")) not in (bool, type(None))):
         raise ValueError("invalid journal event")
-    for key in FIELDS:
+    for key in (*FIELDS, "event_type"):
         value = data.get(key)
         if value is not None and type(value) not in (str, int):
             raise ValueError("invalid field")
@@ -53,6 +54,11 @@ def describe(event):
     phase = {True: "내 턴", False: "턴 사이", None: "시점 미상"}[event.get("my_turn")]
     title = "도시 획득" if event["kind"] == "city_founded" and event.get("acquired") else LABELS[event["kind"]]
     parts = [phase, title]
+    if event["kind"] == "random_event" and not event.get("name") and isinstance(event.get("event_type"), str):
+        parts.append("사건 유형 " + " ".join(event["event_type"].splitlines()))
+    if event["kind"] == "promotion_ready":
+        parts.append({"turn_start": "턴 시작 확인", "turn_end": "턴 종료 확인"}.get(
+            str(event.get("src")), "진급 선택 전"))
     if event["kind"] == "policy_changed":
         sources = {"event": "정책 이벤트", "government": "정부 변경",
                    "turn_end": "턴 종료 비교", "turn_start": "턴 시작 비교"}
@@ -136,6 +142,7 @@ class Journal:
         else:
             self.turns[event["turn"]].append(event)
             self.kinds.add(event["kind"])
+            return event
 
     def render(self, db, segment):
         evidence = Evidence(db, segment, self.kinds)
@@ -190,6 +197,9 @@ class JournalCollector(Collector):
         self.journal = Journal()
         self.dirty = False
 
+    def on_public_event(self, event):
+        return None
+
     def feed(self, line):
         if line.rstrip().endswith(c07.MARKER.encode()):
             if self.journal.turns or self.journal.rejected:
@@ -201,9 +211,9 @@ class JournalCollector(Collector):
         prefix = c07.PREFIX.encode()
         if prefix in line:
             # C07.1: lines written by C07 v1 carry escaped UTF-8 bytes; restore them.
-            self.journal.add(c07.repair(line.partition(prefix)[2].rstrip(b"\r\n")))
+            event = self.journal.add(c07.repair(line.partition(prefix)[2].rstrip(b"\r\n")))
             self.dirty = True
-            return None
+            return self.on_public_event(event) if event else None
         if b"VIC666 Journal build " in line:
             return "일지 빌드 " + line.partition(b"VIC666 Journal build ")[2].decode("utf-8", "replace").strip()
         if b"VIC666 Journal missing event " in line:
@@ -227,6 +237,25 @@ class JournalCollector(Collector):
             except OSError as error:
                 print("일지 저장 실패 · 파일 잠금과 디스크 공간 확인 후 6번으로 재생성", error)
             self.dirty = False
+
+
+class LiveCollector(JournalCollector):
+    """G08 screen only. Journal comparison still reads the original Scout and C01 data."""
+    def reset(self):
+        super().reset()
+        self.context = PublicContext()
+
+    def evaluate_latest(self, **options):
+        return super().evaluate_latest(public_context=self.context, **options)
+
+    def on_public_event(self, event):
+        if self.journal_segment != self.segment:
+            self.context = PublicContext()
+            return None
+        message = self.context.observe(event)
+        if message and self.sample_turn == event["turn"]:
+            self.last_evaluation = self.evaluate_latest()
+        return message
 
 
 def replay(log, folder):

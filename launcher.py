@@ -12,7 +12,7 @@ from contextlib import closing
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from collector import Collector, Reader
-from journal import JournalCollector, replay
+from journal import LiveCollector, replay
 from journal_extract import inside_git
 
 LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
@@ -128,7 +128,7 @@ def check():
             rows = db.execute("SELECT turn,cities FROM turns ORDER BY turn").fetchall()
             assert rows == [(1, 0), (2, 1), (3, 1)]
         with closing(sqlite3.connect(":memory:")) as db:
-            monitor = JournalCollector(db, game)
+            monitor = LiveCollector(db, game)
             list(Reader(monitor).poll(ROOT / "sample_journal.txt", live=False))
             report = monitor.journal.render(db, monitor.segment)
             if "일치 4건 / 불일치 0건 / 미확인 0건 / 형식 거부 0건" not in report:
@@ -139,8 +139,15 @@ def check():
             if ("tech_boost" not in monitor.journal.kinds or
                     not any(a.action_id == "camp_1_2" and a.score == 1.05
                             for a in monitor.last_evaluation.outpost_actions)):
-                raise RuntimeError("T07.2 유레카·주둔지 검산 실패")
-    print("T07.2 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지 확인")
+                raise RuntimeError("T07.3 유레카·주둔지 검산 실패")
+            monitor.feed(b'VIC666J|{"v":1,"turn":18,"kind":"promotion_ready","unit_id":9}')
+            monitor.feed(b'VIC666J|{"v":1,"turn":18,"kind":"combat","side":"defender",'
+                         b'"src":"combat","attacker":"Barbarian Horseman"}')
+            if ("promotion_ready" not in monitor.journal.kinds or not any(
+                    fact.fact_key == "barbarian_pressure" and fact.modifiers.get("archer") == 4
+                    for fact in monitor.last_evaluation.observations)):
+                raise RuntimeError("T07.3 진급 가능·기마 위협 검산 실패")
+    print("T07.3 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
 
 
 def dump_turns(database):
@@ -188,8 +195,8 @@ def _watch(path, database, limit, *, skip_existing):
     print("감시 중 · Ctrl+C 종료 및 turns_dump.txt 생성", path, "\nDB", database, flush=True)
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
-        reader = Reader(JournalCollector(db, database.parent, allow_fog_tooltip=enabled))
-        print("T07.2 · G07 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        reader = Reader(LiveCollector(db, database.parent, allow_fog_tooltip=enabled))
+        print("T07.3 · G08 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)
