@@ -32,18 +32,34 @@ EXPECTED = {
     24: ["notification", "notification", "notification", "random_event", "promotion_ready"],
     25: ["government_changed", "envoy_changed", "envoy_changed", "governor_assigned", "tile_acquired",
          "promotion_ready", "notification"],
+    26: ["governor_assigned", "government_changed"],
 }
 SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
               "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
               "civic_changed", "policy_changed", "unit_promoted", "governor_promoted", "combat"}
 
 
-def run():
+def run(*extra):
     lua = os.environ.get("LUA", "lua5.1")
-    out = subprocess.run([lua, str(ROOT / "mock_journal.lua"), str(MOD)], cwd=ROOT,
-                         capture_output=True, check=True)
+    out = subprocess.run([lua, str(ROOT / "mock_journal.lua"), os.environ.get("VIC666_JOURNAL_MOD", str(MOD)),
+                          *extra], cwd=ROOT, capture_output=True, check=True)
     # C07.1: every line must be strict UTF-8 (the T07 live path decodes strictly).
     return out.stdout.decode("utf-8").splitlines()
+
+
+def collect(lines):
+    steps, step, errors, violations = {}, 0, [], None
+    for line in lines:
+        if line.startswith("MOCK step "):
+            step = int(line.split()[-1])
+            steps[step] = []
+        elif line.startswith("MOCK violations "):
+            violations = int(line.split()[-1])
+        elif line.startswith("VIC666 Journal error "):
+            errors.append((step, line))
+        elif "VIC666J|" in line:
+            steps[step].append(journal_extract.parse(line.partition("VIC666J|")[2]))
+    return steps, errors, violations
 
 
 def main():
@@ -63,6 +79,11 @@ def main():
     checks = []
 
     def check(name, ok):
+        if callable(ok):   # C07.5 checks: a missing line is a FAIL, not a crash
+            try:
+                ok = bool(ok())
+            except (KeyError, IndexError, TypeError):
+                ok = False
         checks.append((name, ok))
 
     for s, kinds in EXPECTED.items():
@@ -142,6 +163,23 @@ def main():
             except ValueError:
                 bad.append(line)
     check("C07.2 every mock line accepted by journal.py", bad == [])
+
+    s26 = steps.get(26, [])
+    check("C07.5 governor established in the same city written once",
+          lambda: (s26[0]["city"], s26[0]["established"], s26[0]["src"]) == ("아레티움", True, "turn_start"))
+    check("C07.5 government change found at turn end, the late event adds nothing",
+          lambda: (s26[1]["name"], s26[1]["src"]) == ("족장제", "turn_end"))
+    check("C07.5 government from the event keeps src", lambda: steps[25][0].get("src") == "event")
+
+    # C07.5 load scenario: one snapshot part fails, state from before the load exists
+    load_lines = run("load_error")
+    ls, lerr, lviol = collect(load_lines)
+    check("C07.5 failed snapshot part reported by name",
+          lambda: [(s, e.split(":")[0]) for s, e in lerr] == [(1, "VIC666 Journal error snapshot units")])
+    check("C07.5 nothing from before the load written as a change", ls.get(2) == [])
+    check("C07.5 a real change after the load still written",
+          lambda: [(d["kind"], d["envoys"], d["delta"]) for d in ls.get(3, [])] == [("envoy_changed", 3, 1)])
+    check("C07.5 load scenario has no other-player access", lviol == 0)
 
     # extractor: split by load marker, refuse a path inside Git
     log = ["noise\n", "[1] VIC666Journal: VIC666 Journal loaded (C07 v1)\n"]

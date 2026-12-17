@@ -3,6 +3,9 @@
 -- Prints the journal lines to stdout, then "MOCK step <n>" markers and a final
 -- "MOCK violations <n>". check_c07_mock.py validates the output.
 local MOD = arg[1] or "mod/VIC666Journal/UI/VIC666Journal.lua"
+-- arg[2] = "load_error": C07.5 scenario, a snapshot part fails while envoys, a governor,
+-- a government and filled policy slots already exist before the load.
+local SCENARIO = arg[2]
 
 -- C07 live: the game's Lua treats bytes 0x80-0x9F and 0xAD as %c (escaped as \u009d, \u008f,
 -- \u00ad ... inside Korean text). Emulate that locale for every pattern that uses %c.
@@ -62,7 +65,7 @@ KO = {
 	LOC_GOODY_HEAL = "[COLOR_FLOAT_MILITARY]유닛의 체력이 회복되었습니다.[ENDCOLOR]",
 	LOC_CITY_KOREAN = "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임",
 	LOC_TECH_BRONZE = "청동 기술", LOC_CIVIC_POLITICAL = "정치 철학",
-	LOC_GOV_OLIGARCHY = "과두제", LOC_GOV_VICTOR = "빅토르", LOC_CIV_MOHENJO = "모헨조다로",
+	LOC_GOV_OLIGARCHY = "과두제", LOC_GOV_CHIEFDOM = "족장제", LOC_GOV_VICTOR = "빅토르", LOC_CIV_MOHENJO = "모헨조다로",
 	LOC_IMP_FARM = "농장", LOC_IMP_MINE = "광산", LOC_RE_FLOOD = "포스강 범람",
 }
 GameInfo = {
@@ -186,6 +189,27 @@ CityManager = {GetCity = function(p, id) return p == 0 and me:GetCities():FindID
 
 local function step(n) print("MOCK step " .. n) end
 dofile(MOD)
+
+if SCENARIO == "load_error" then
+	metCS, csEnvoys, csSuzerain = true, 2, 0
+	governors = {{t = 0, est = true, city = 100}}
+	govNow = 1
+	slots = {[0] = 1, [1] = 0}
+	local getUnits = me.GetUnits
+	me.GetUnits = function() error("units not ready") end
+	step(1)  -- load: one snapshot part fails, the others are known
+	fire("LoadScreenClose")
+	me.GetUnits = getUnits
+	step(2)  -- first turn checks: nothing that existed before the load is written
+	fire("PlayerTurnActivated", 0, true)
+	fire("LocalPlayerTurnEnd")
+	step(3)  -- a real change after the load is still written
+	csEnvoys = 3
+	fire("PlayerTurnActivated", 0, true)
+	print("MOCK violations " .. #violations)
+	for _, v in ipairs(violations) do print("MOCK violation " .. v) end
+	os.exit(0)
+end
 
 step(1)  -- map rebuild before the load screen closes: ignored
 fire("CityAddedToMap", 0, 100, 10, 10)
@@ -341,5 +365,12 @@ table.insert(units, mkUnit(0, 201, 1, 12, 12, {})); units[2].xp = 15
 fire("PlayerTurnActivated", 0, true)
 notes[6] = {t = "NOTIFICATION_PRIDE_MOMENT_RECORDED", s = "백성들이 역사적 순간을 기념합니다! " .. string.rep("모헨조다로의 지배자가 ", 12)}
 fire("NotificationAdded", 0, 6)
+step(26) -- C07.5: governor established in the same city, government change without its event
+governors[1].est = true
+fire("PlayerTurnActivated", 0, true)
+fire("LocalPlayerTurnEnd")
+govNow = 0
+fire("LocalPlayerTurnEnd")
+fire("GovernmentChanged", 0, 0)
 print("MOCK violations " .. #violations)
 for _, v in ipairs(violations) do print("MOCK violation " .. v) end

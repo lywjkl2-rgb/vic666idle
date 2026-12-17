@@ -35,7 +35,7 @@
 local PREFIX  = "VIC666J|";
 local VERSION = 1;
 local MARKER  = "VIC666 Journal loaded (C07 v1)";   -- unchanged: extractors split on it
-local BUILD   = "VIC666 Journal build C07.4";
+local BUILD   = "VIC666 Journal build C07.5";
 
 local m_ready     = false;  -- true after LoadScreenClose and the first snapshot
 local m_me        = -1;
@@ -60,6 +60,7 @@ local m_government = -1;    -- current government index
 local m_envoys    = {};     -- city-state playerID -> {n = envoys from me, suz = suzerain is me}
 local m_governors = {};     -- governor type -> assigned cityID (-1 = none)
 local m_gold      = nil;    -- treasury balance at the previous check (integer)
+local m_base      = {};     -- C07.5: part -> true once its state is known (load snapshot or first check)
 local ReadEnvoys, CheckEnvoys, ReadGovernors, CheckGovernors, Gold;   -- defined below
 
 -- ---------------------------------------------------------------------------
@@ -246,34 +247,53 @@ local function ReadSlots()
 	return slots;
 end
 
+-- C07.5: each part is read on its own. A part that fails at load is not taken as "empty":
+-- its first later check only records the state (m_base), so nothing that already existed
+-- before the load is written as a new change.
+local function SnapshotPart(name, fn)
+	local ok, err = pcall(fn);
+	if ok then
+		m_base[name] = true;
+	else
+		print("VIC666 Journal error snapshot " .. name .. ": " .. tostring(err));
+	end
+end
+
 local function Snapshot()
 	local me = Me();
-	for _, city in me:GetCities():Members() do
-		m_cities[city:GetID()] = true;
-		m_prod[city:GetID()] = CurrentHash(city);
-	end
-	for _, d in me:GetDistricts():Members() do
-		m_districts[d:GetID()] = true;
-	end
-	for _, unit in me:GetUnits():Members() do
-		m_promos[unit:GetID()] = PromotionSet(unit);
-		local exp = unit:GetExperience();
-		local ok, can = pcall(function() return exp and exp:CanPromote() end);
-		local ok2, xp, need = pcall(function() return exp:GetExperiencePoints(), exp:GetExperienceForNextLevel() end);
-		if (ok and can == true) or (ok2 and type(xp) == "number" and type(need) == "number" and need > 0 and xp >= need) then
-			m_ready_units[unit:GetID()] = true;
+	SnapshotPart("cities", function()
+		for _, city in me:GetCities():Members() do
+			m_cities[city:GetID()] = true;
+			m_prod[city:GetID()] = CurrentHash(city);
 		end
-	end
-	m_research = me:GetTechs():GetResearchingTech();
-	local okg, gov = pcall(function() return me:GetCulture():GetCurrentGovernment() end);
-	if okg and type(gov) == "number" then m_government = gov end
-	local oke, env = pcall(ReadEnvoys);
-	if oke then m_envoys = env end
-	local okv, govs = pcall(ReadGovernors);
-	if okv then m_governors = govs end
+	end);
+	SnapshotPart("districts", function()
+		for _, d in me:GetDistricts():Members() do
+			m_districts[d:GetID()] = true;
+		end
+	end);
+	SnapshotPart("units", function()
+		for _, unit in me:GetUnits():Members() do
+			m_promos[unit:GetID()] = PromotionSet(unit);
+			local exp = unit:GetExperience();
+			local ok, can = pcall(function() return exp and exp:CanPromote() end);
+			local ok2, xp, need = pcall(function() return exp:GetExperiencePoints(), exp:GetExperienceForNextLevel() end);
+			if (ok and can == true) or (ok2 and type(xp) == "number" and type(need) == "number" and need > 0 and xp >= need) then
+				m_ready_units[unit:GetID()] = true;
+			end
+		end
+	end);
+	SnapshotPart("research", function() m_research = me:GetTechs():GetResearchingTech() end);
+	SnapshotPart("civic", function() m_civic = me:GetCulture():GetProgressingCivic() end);
+	SnapshotPart("government", function()
+		local gov = me:GetCulture():GetCurrentGovernment();
+		if type(gov) ~= "number" then error("government not readable") end
+		m_government = gov;
+	end);
+	SnapshotPart("envoys", function() m_envoys = ReadEnvoys() end);
+	SnapshotPart("governors", function() m_governors = ReadGovernors() end);
+	SnapshotPart("slots", function() m_slots = ReadSlots() end);
 	m_gold = Gold();
-	m_civic    = me:GetCulture():GetProgressingCivic();
-	m_slots    = ReadSlots();
 end
 
 -- ---------------------------------------------------------------------------
@@ -465,6 +485,7 @@ end
 -- src says which check found the change.
 local function DiffPolicies(src)
 	local now = ReadSlots();
+	if not m_base.slots then m_slots = now; m_base.slots = true; return end
 	local culture = Me():GetCulture();
 	for i, pol in pairs(now) do
 		if m_slots[i] ~= pol then
@@ -518,8 +539,11 @@ local function Checked(name, fn, src)
 	end
 end
 
+local CheckGovernment;   -- defined below
+
 local function TurnCheck(src)
 	DiffPolicies(src);
+	Checked("government_changed", CheckGovernment, src);
 	Checked("promotion_ready", CheckPromotions, src);
 	Checked("envoy_changed", CheckEnvoys, src);
 	Checked("governor_assigned", CheckGovernors, src);
@@ -538,13 +562,22 @@ local function CurrentGovernment()
 	return culture.GetCurrentGovernment and culture:GetCurrentGovernment() or -1;
 end
 
-local function OnGovernmentChanged(playerID)
-	if not IsMe(playerID) then return end
+-- C07.5: also compared at turn start / end, so an adoption is not lost if the event is absent.
+-- src = event / turn_start / turn_end (the first check that saw it).
+function CheckGovernment(src)
 	local g = CurrentGovernment();
 	if g == nil or g < 0 or g == m_government then return end
+	local first = not m_base.government;
 	m_government = g;
+	m_base.government = true;
+	if first then return end
 	local name, row = RowName(GameInfo.Governments, g);
-	Emit("government_changed", { {"name", name}, {"type", row and row.GovernmentType} });
+	Emit("government_changed", { {"name", name}, {"type", row and row.GovernmentType}, {"src", src} });
+end
+
+local function OnGovernmentChanged(playerID)
+	if not IsMe(playerID) then return end
+	CheckGovernment("event");
 end
 
 -- C07.4: envoys the local player has in each met city-state and whether it is the suzerain
@@ -567,6 +600,7 @@ end
 
 function CheckEnvoys(src)
 	local now = ReadEnvoys();
+	if not m_base.envoys then m_envoys = now; m_base.envoys = true; return end
 	for id, e in pairs(now) do
 		local before = m_envoys[id] or {n = 0, suz = false};
 		if e.n ~= before.n or e.suz ~= before.suz then
@@ -595,9 +629,13 @@ end
 function CheckGovernors(src)
 	local ok, now = pcall(ReadGovernors);
 	if not ok then return end
+	if not m_base.governors then m_governors = now; m_base.governors = true; return end
 	for t, g in pairs(now) do
 		local before = m_governors[t];
-		if g.id >= 0 and (before == nil or before.id ~= g.id) then
+		-- C07.5: a new city, or the same city once the governor is established (부임 완료).
+		local moved = before == nil or before.id ~= g.id;
+		local settled = not moved and g.est == true and before.est ~= true;
+		if g.id >= 0 and (moved or settled) then
 			Emit("governor_assigned", {
 				{"gov", (RowName(GameInfo.Governors, t))}, {"city", g.name}, {"established", g.est}, {"src", src},
 			});
