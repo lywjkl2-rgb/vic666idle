@@ -251,7 +251,7 @@ class JournalCollector(Collector):
             try:
                 self.journal.save(self.db, self.journal_segment, self.folder)
             except OSError as error:
-                print("일지 저장 실패 · 파일 잠금과 디스크 공간 확인 후 6번으로 재생성", error)
+                print("일지 저장 실패 · 파일 잠금과 디스크 공간 확인 후 10번으로 재생성", error)
             self.dirty = False
 
 

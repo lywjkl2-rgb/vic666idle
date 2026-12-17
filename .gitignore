@@ -11,3 +11,10 @@ journal_*.txt
 
 # Full local SQL export
 turns_dump.txt
+
+# Private replay inputs, approvals, comparisons and local summaries
+.vic666/
+replays/
+reports/
+comparisons/
+REPORT_R*.md

@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from collector import Collector, Reader
 from journal import LiveCollector, replay
 from journal_extract import inside_git
+import experiments
 
 LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
 LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb12a2', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '2ecfcf7363763ca9368d95cb91538e66a080cdc8dedf2cdfbb0b2d9394806eac')
@@ -148,7 +149,7 @@ def check():
                     fact.fact_key == "barbarian_pressure" and fact.modifiers.get("archer") == 4
                     for fact in monitor.last_evaluation.observations)):
                 raise RuntimeError("T07.4 진급 가능·기마 위협 검산 실패")
-    print("T07.4 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
+    print("T07.4-RC1 자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치, 유레카·주둔지·진급 가능·기마 위협 확인")
 
 
 def dump_turns(database):
@@ -182,22 +183,30 @@ def export_turns(database):
 
 
 def watch(path, database, limit=None, *, skip_existing=False):
+    experiments.private(database.parent)
+    sessions = []
     try:
-        _watch(path, database, limit, skip_existing=skip_existing)
+        _watch(path, database, limit, skip_existing=skip_existing, sessions=sessions)
     except KeyboardInterrupt:
         # The writer is closed before exporting, even when interrupted mid-transaction.
         print("기록 종료 · 저장된 전체 구간을 내보냅니다.", flush=True)
-        export_turns(database)
+        try:
+            export_turns(database)
+        finally:
+            if sessions:
+                with closing(experiments.readonly(database)) as source:
+                    experiments.archive(database.parent, source, sessions[0], True)
 
 
-def _watch(path, database, limit, *, skip_existing):
+def _watch(path, database, limit, *, skip_existing, sessions):
     import time
     database.parent.mkdir(parents=True, exist_ok=True)
     print("감시 중 · Ctrl+C 종료 및 turns_dump.txt 생성", path, "\nDB", database, flush=True)
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
-        reader = Reader(LiveCollector(db, database.parent, allow_fog_tooltip=enabled))
-        print("T07.4 · G09 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        reader = Reader(experiments.Session(db, database.parent, allow_fog_tooltip=enabled))
+        sessions.append(reader.collector)
+        print("T07.4-RC1 · G09 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)
@@ -262,41 +271,64 @@ def main():
     log = default_log(game)
     print("자동 선택 로그", log)
     print("게임 폴더", game, "\n로그 파일", "발견" if log.is_file() else "대기")
-    print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
-    print("2  기존 모드로 기록 시작")
-    print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C06.3 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
-    print("5  C01 + C06.3 + C07.4 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
-    print("6  기존 Lua.log 일지 재생성 및 DB 대조")
-    print("7  기존 turns.db 전체를 turns_dump.txt로 다시 내보내기")
-    print("0  종료")
+    root = Path.home() / ".vic666"
+    print("""
+T07.4-RC1 · 게임 실행 및 수집
+1  기본 모드 설치
+2  기존 모드로 새 기록 감시
+3  다른 Lua.log 선택 후 감시 (기존 내용 포함)
+4  세 모드 설치·업데이트 후 새 기록 감시 (게임 종료 후 선택)
+
+테스트 및 분석
+5  기존 로그를 개인 보관하고 공통 보고서 생성
+6  전체 보관 기록 재생 및 배포판 합성 시험
+7  기존 DB 전체 덤프 및 정찰 재분석
+8  승인 기준과 버전 비교 또는 최초 기준 등록
+9  미검증 항목과 다음 실기 후보
+10 기존 일지 재생성 및 원본 DB 대조
+0  종료""")
     choice = input("번호 선택 > ").strip()
-    if choice == "7":
-        export_turns(Path.home() / ".vic666" / "turns.db")
+    if choice in ("5", "10"):
+        custom = input("Lua.log 전체 경로 (Enter 자동 선택) > ").strip().strip('"')
+        path = Path(custom) if custom else log
+        if choice == "5":
+            segment = input("단일 구간 DB 대조 시 일지 파일명의 구간 ID 앞 8자리 (Enter 로그만) > ").strip()
+            experiments.import_log(root, path, segment)
+        else:
+            replay(path, root)
         return
     if choice == "6":
-        custom = input("Lua.log 전체 경로 (Enter 자동 선택) > ").strip().strip('"')
-        replay(Path(custom) if custom else log, Path.home() / ".vic666")
+        if not experiments.offline(root):
+            sys.exit(1)
         return
-    if choice in ("4", "5"):
-        print("C01", install(game))
-        print("C06.3", install(game, "VIC666Scout"))
-        if choice == "5":
-            print("C07.4", install(game, "VIC666Journal"))
-            print("VIC666 Journal (C07)도 켜세요. 일지는 사용자 폴더의 .vic666에 자동 저장됩니다.")
-        print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
+    if choice == "7":
+        export_turns(root / "turns.db")
+        with closing(experiments.readonly(root / "turns.db")) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='scout'").fetchone():
+                print(*experiments.history(db), sep="\n")
+                for key, turn in db.execute("SELECT segment,max(turn) FROM scout GROUP BY segment"):
+                    print(key[:8], turn, experiments.scout.report(db, key, turn))
+        return
+    if choice == "8":
+        experiments.review(root)
+        return
+    if choice == "9":
+        experiments.pending(root)
+        return
+    if choice == "4":
+        for mod in (MOD, "VIC666Scout", "VIC666Journal"):
+            print(mod, install(game, mod))
+        print("추가 콘텐츠에서 Collector, Scout, Journal 세 모드를 켜세요.")
     elif choice == "1":
         print(install(game), game / "Mods" / MOD)
-        print("문명 VI → 추가 콘텐츠 → 모드에서 VIC666 Collector (C01)을 켜고 싱글플레이를 시작하세요.")
+        return
     elif choice == "3":
         log = Path(input("Lua.log 전체 경로 > ").strip().strip('"'))
         if log.name.lower() != "lua.log" or not log.is_file():
             raise FileNotFoundError("선택한 Lua.log를 찾지 못했습니다.")
     elif choice != "2":
         return
-    if choice != "3":
-        log = default_log(game)
-    watch(log, Path.home() / ".vic666" / "turns.db", skip_existing=choice in ("4", "5"))
+    watch(log, root / "turns.db", skip_existing=choice in ("2", "4"))
 
 
 if __name__ == "__main__":

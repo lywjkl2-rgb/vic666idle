@@ -10,7 +10,7 @@
 |---|---|---|
 | Claude | [C06.3 정찰](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C06.md) · [C07.4 일지](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/C07.md) | 사절·정부·총독 배치·타일 획득과 턴 경계 |
 | Gemini | [G09 평가 보정](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/G09.md) | 주둔지 우선순위·정부·정책·종주국·철 발견 |
-| ChatGPT / Codex | [T07.4 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4.md) | 실행기·평가기 연결, 이전 로그 재생, 모드 갱신 시험 |
+| ChatGPT / Codex | [T07.4-RC1 통합](https://github.com/lywjkl2-rgb/vic666idle/blob/t07-journal/docs/submissions/T07.4-RC1.md) | 자동 보관·두 가지 재생·공통 보고서·기준 비교 |
 
 [전체 제출 이력](https://github.com/lywjkl2-rgb/vic666idle/tree/t07-journal/docs/submissions)에서 원 보고서와 통합 담당자의 후속 주석을 구분해 확인하세요. 기존 과제의 설치 절차는 당시 버전 기준입니다.
 
@@ -37,7 +37,9 @@
 
 - 과제 ID, 제목, 작성자, 변경 요약
 - 결과물 본문과 관련 파일 경로
-- 검증 방법, 실제 결과, 미실행 항목
+- [L1~L4 운영 규칙](../TESTING.md)에 따른 시험 명령, 실제 결과, 미실행 항목, 설계 가정
+- 실기 후보는 담당 ID, 발생 조건, 확인 위치, 기대 결과, L1·L2로 확인할 수 없는 이유를 적어 Codex에 제출합니다. 직접 요청하지 않습니다.
+- 다음 실기 항목은 조건형으로 작성하고 결과를 일치·불일치·미발생으로 구분 ([실기 요청 방식](../../AGENTS.md#실기-요청-방식))
 - 미확인 사항과 다음 담당자가 확인할 점
 
 공개 저장소입니다. 개인 정보, 인증 정보, 세이브 파일, 실제 플레이 로그와 게임 원본은 제출하지 않습니다.
