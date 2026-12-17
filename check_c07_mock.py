@@ -23,6 +23,8 @@ EXPECTED = {
     12: ["pantheon_founded", "research_changed", "civic_changed"],
     13: ["policy_changed", "policy_changed"], 14: ["unit_promoted"], 15: ["governor_promoted"],
     16: ["combat", "combat"], 17: ["city_founded"], 18: ["governor_promoted"], 19: [],
+    20: ["city_founded"], 21: ["district_added", "district_added"],
+    22: ["hut_reward", "hut_reward", "hut_reward"],
 }
 SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
               "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
@@ -32,8 +34,9 @@ SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed"
 def run():
     lua = os.environ.get("LUA", "lua5.1")
     out = subprocess.run([lua, str(ROOT / "mock_journal.lua"), str(MOD)], cwd=ROOT,
-                         capture_output=True, text=True, encoding="utf-8", check=True)
-    return out.stdout.splitlines()
+                         capture_output=True, check=True)
+    # C07.1: every line must be strict UTF-8 (the T07 live path decodes strictly).
+    return out.stdout.decode("utf-8").splitlines()
 
 
 def main():
@@ -75,6 +78,17 @@ def main():
     check("combat result", (cb[0]["side"], cb[0]["result"], cb[1]["result"]) ==
           ("attacker", "defender_killed", "enemy_unit_killed"))
     check("JSON escaping round trip", steps[17][0]["name"] == 'Q"uo\\te\n도시')
+    check("C07.1 Korean bytes 0x80-0x9F/0xAD not escaped",
+          steps[20][0]["name"] == "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임")
+    check("C07.1 killed unit type from the combat event", cb[1]["defender"] == "정찰병")
+    d = steps[5][0]
+    check("district pct (7-argument form)", d["pct"] == 0)
+    check("C07.1 district pct from 9th argument, hash rejected",
+          [x["pct"] for x in steps[21]] == [0, None])
+    check("hut reward type kept", steps[8][0]["reward_type"] == "GOODYHUT_SMALL_GOLD")
+    check("C07.1 reward markup removed and sub type without text",
+          [(x["reward"], x["reward_type"]) for x in steps[22]] ==
+          [("유닛의 체력이 회복되었습니다.", "GOODYHUT_HEAL"), (None, "GOODYHUT_NO_TEXT"), (None, None)])
 
     # extractor: split by load marker, refuse a path inside Git
     log = ["noise\n", "[1] VIC666Journal: VIC666 Journal loaded (C07 v1)\n"]

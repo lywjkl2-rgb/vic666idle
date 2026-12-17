@@ -1,6 +1,10 @@
 -- ===========================================================================
--- VIC666Journal.lua  (vic666idle C07, v1)
+-- VIC666Journal.lua  (vic666idle C07, v1; build C07.1)
 -- Read-only play journal for live-test cross-checks.
+-- C07.1 (C07 live, turns 14~23): the game's Lua counts bytes 0x80-0x9F and 0xAD as %c,
+--   so JsonString escaped bytes inside Korean UTF-8 and 28 of 41 lines were not UTF-8.
+--   Escapes are now ASCII-only. district_added pct, goody hut reward text and the
+--   killed unit's type (UnitKilledInCombat fires after the unit is gone) are fixed.
 --   VIC666J|{"v":1,"turn":17,"my_turn":true,"kind":"city_founded",...}
 --
 -- Independent of VIC666Scout and VIC666Collector: no shared code, no shared
@@ -14,7 +18,8 @@
 
 local PREFIX  = "VIC666J|";
 local VERSION = 1;
-local MARKER  = "VIC666 Journal loaded (C07 v1)";
+local MARKER  = "VIC666 Journal loaded (C07 v1)";   -- unchanged: extractors split on it
+local BUILD   = "VIC666 Journal build C07.1";
 
 local m_ready     = false;  -- true after LoadScreenClose and the first snapshot
 local m_me        = -1;
@@ -28,12 +33,15 @@ local m_promos    = {};     -- unitID -> { [promotionIndex] = true }
 local m_met       = {};     -- playerID -> true (diplo_meet already written)
 local m_diplo     = {};     -- playerID -> DiplomaticStates index last written
 local m_errors    = {};     -- handler name -> true (error reported once)
+local m_labels    = {};     -- "player:unit" -> unit type text seen in Events.Combat
 
 -- ---------------------------------------------------------------------------
 -- JSON (one object per line, fixed key order)
 -- ---------------------------------------------------------------------------
+-- ASCII control bytes only. Never %c: in the game it also matches UTF-8 continuation
+-- bytes (C07 live: "투석병사" was written as "투\xEC\x84\\u009d병사").
 local function JsonString(s)
-	s = string.gsub(s, '[%c"\\]', function(c)
+	s = string.gsub(s, '[%z\1-\31\127"\\]', function(c)
 		if c == '"' then return '\\"' end
 		if c == '\\' then return '\\\\' end
 		return string.format("\\u%04x", string.byte(c));
@@ -226,8 +234,17 @@ local function OnCityAddedToMap(playerID, cityID, x, y)
 	});
 end
 
--- Events.DistrictAddedToMap(playerID, districtID, cityID, x, y, districtType, percentComplete)
-local function OnDistrictAddedToMap(playerID, districtID, cityID, x, y, districtType, percentComplete)
+-- Events.DistrictAddedToMap(playerID, districtID, cityID, x, y, districtType, a7, a8, a9, ...)
+-- C07 live: the 7th argument was -1851407529 for every district (an era or civilization
+-- hash), not a percentage. pct is the 9th argument, else the 7th, only if 0..100.
+local function Percent(v)
+	if type(v) == "number" and v >= 0 and v <= 100 then return v end
+	return nil;
+end
+
+local function OnDistrictAddedToMap(playerID, districtID, cityID, x, y, districtType, a7, a8, a9)
+	local percentComplete = Percent(a9);
+	if percentComplete == nil then percentComplete = Percent(a7) end
 	if not IsMe(playerID) or m_districts[districtID] then return end
 	m_districts[districtID] = true;
 	local name, row = RowName(GameInfo.Districts, districtType);
@@ -266,8 +283,10 @@ end
 
 -- Events.GoodyHutReward(playerID, unitID, goodyTypeHash, goodySubTypeHash)
 -- Position = the local player's own unit that entered the village.
--- Reward = the sub type's description text (the same reward the game shows).
-local function RewardText(subHash)
+-- Reward = the sub type's description text (the same reward the game shows), markup removed.
+-- reward_type = the sub type itself, so a sub type without a description is still known
+-- (C07 live: turns 14 and 21 wrote reward null).
+local function RewardRow(subHash)
 	if subHash == nil then return nil end
 	local row = GameInfo.GoodyHutSubTypes[subHash];
 	if row == nil then
@@ -277,16 +296,27 @@ local function RewardText(subHash)
 			end
 		end
 	end
-	return row and Text(row.Description);
+	return row;
+end
+
+local function Plain(text)
+	if text == nil then return nil end
+	text = string.gsub(text, "%[[^%]]*%]", "");
+	text = string.gsub(text, "^%s+", "");
+	text = string.gsub(text, "%s+$", "");
+	if text == "" then return nil end
+	return text;
 end
 
 local function OnGoodyHutReward(playerID, unitID, goodyTypeHash, goodySubTypeHash)
 	if not IsMe(playerID) then return end
 	local unit = (unitID ~= nil and unitID >= 0) and Me():GetUnits():FindID(unitID) or nil;
-	local ok, reward = pcall(RewardText, goodySubTypeHash);
+	local ok, row = pcall(RewardRow, goodySubTypeHash);
+	if not ok then row = nil end
 	Emit("hut_reward", {
 		{"x", unit and unit:GetX()}, {"y", unit and unit:GetY()},
-		{"unit", unit and Text(unit:GetName())}, {"reward", ok and reward or nil},
+		{"unit", unit and Text(unit:GetName())}, {"reward", row and Plain(Text(row.Description))},
+		{"reward_type", row and row.SubTypeGoodyHut},
 	});
 end
 
@@ -424,7 +454,11 @@ local function ComponentLabel(id)
 	end
 	if isUnit then
 		local unit = UnitManager.GetUnit(id.player, id.id);
-		return unit and (RowName(GameInfo.Units, unit:GetType()));
+		local label = unit and (RowName(GameInfo.Units, unit:GetType()));
+		if label and id.player ~= nil and id.id ~= nil then
+			m_labels[id.player .. ":" .. id.id] = label;
+		end
+		return label;
 	end
 	return nil;
 end
@@ -461,7 +495,9 @@ local function OnUnitKilledInCombat(killedPlayer, killedUnit, killerPlayer, kill
 	local function label(p, u)
 		if p == nil or u == nil or p < 0 or u < 0 then return nil end
 		local unit = UnitManager.GetUnit(p, u);
-		return unit and (RowName(GameInfo.Units, unit:GetType()));
+		local label = unit and (RowName(GameInfo.Units, unit:GetType()));
+		-- The killed unit is usually gone already: use the type Events.Combat showed.
+		return label or m_labels[p .. ":" .. u];
 	end
 	Emit("combat", {
 		{"src", "killed"}, {"attacker", label(killerPlayer, killerUnit)},
@@ -484,6 +520,7 @@ local function OnLoadScreenClose()
 	end
 	m_ready = true;
 	print(MARKER);
+	print(BUILD);
 	Emit("journal_start", {});
 end
 

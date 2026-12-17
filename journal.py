@@ -191,7 +191,8 @@ class JournalCollector(Collector):
             return None
         prefix = c07.PREFIX.encode()
         if prefix in line:
-            self.journal.add(line.partition(prefix)[2])
+            # C07.1: lines written by C07 v1 carry escaped UTF-8 bytes; restore them.
+            self.journal.add(c07.repair(line.partition(prefix)[2].rstrip(b"\r\n")))
             self.dirty = True
             return None
         status = super().feed(line)
@@ -217,14 +218,14 @@ class JournalCollector(Collector):
 def replay(log, folder):
     """The log carries no DB UUID. Never infer a game from its turn number."""
     groups = []
-    with log.open(encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            if line.rstrip().endswith(c07.MARKER):
+    # C07.1: read_lines restores C07 v1 journal lines before decoding.
+    for line in c07.read_lines(log):
+        if line.rstrip().endswith(c07.MARKER):
+            groups.append(Journal())
+        elif c07.PREFIX in line:
+            if not groups:
                 groups.append(Journal())
-            elif c07.PREFIX in line:
-                if not groups:
-                    groups.append(Journal())
-                groups[-1].add(line.partition(c07.PREFIX)[2])
+            groups[-1].add(line.partition(c07.PREFIX)[2])
     if not groups:
         print("C07 기록 없음 · 모드 활성화와 로그 경로를 확인하세요.")
         return
