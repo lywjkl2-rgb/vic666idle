@@ -34,6 +34,7 @@ Map.GetPlot=function(x,y)
  GetImprovementType=val(x-1),GetDistrictID=val(x==1 and 3 or -1),
  IsCity=val(x==0 and metScotland),GetWonderType=val(-1),GetDistrictType=val(x==1 and 3 or -1)}
 end
+UI={GetCursorPlotID=val(1)}
 local tip=false
 ContextPtr.LookUpControl=function(self,path)
  if path:find("TooltipMain/InfoStack/PlotDetails",1,true) then
@@ -49,9 +50,9 @@ Events.DiplomacyMeet.fn(1,0)
 PlayersVisibility[0].IsVisible=function(_,x) return x==0 end
 Events.PlotVisibilityChanged.fn()
 Events.GameCoreEventPublishComplete.fn()
+PlayersVisibility[0].IsVisible=function(_,x) return x<2 end
 tip=true
-ContextPtr.fn(0.3)
-ContextPtr.fn(0.3)
+for i=1,5 do ContextPtr.fn(0.3) end
 return table.concat(out,"\\n")
 """
 rc=l.luaL_loadstring(s,code.encode()) or l.lua_pcall(s,0,1,0)
@@ -71,4 +72,3 @@ assert "외교 화면" in b and "캠퍼스 (1, 0) · 공사 중 확인" in b
 assert "현재 미상" in c and "야만인 주둔지" not in c
 assert "툴팁 16턴 · 스코틀랜드 스털링 · 캠퍼스" in d
 assert all("자유 도시" not in x and "정찰 거부" not in x for x in results)
-
