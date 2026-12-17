@@ -1,10 +1,13 @@
--- Proposed read-only companion. Only visibility flags are read before IsVisible.
+-- Proposed read-only companion. For plots not IsVisible, only visibility flags and the on-screen
+-- tooltip text are read; Map.GetPlot is never called on them.
 -- C04: tooltip stages with coordinates, point sight exit/return, pantheon UI checks.
 -- C05: poll without a frame tick (event + clock), cursor plot by index, silent tooltip stages,
 --      pantheon read on the chooser's own events.
 -- C05.1 (C05 live): tooltip label must match the visible tile, pantheon reason changes are
 --      logged (closed -> chosen), fog logged only under construction text.
-local VERSION = "C05.1"
+-- C06: revealed fog (IsRevealed, not IsVisible) construction tooltips are read from the on-screen
+--      text only and printed as work status "fog_tooltip"; unexplored plots have no tooltip.
+local VERSION = "C06"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -210,8 +213,65 @@ local function normalize(text)
         :gsub("\239\187\191",""):gsub("\194\160"," "))
 end
 
--- Stages, in order: fog, missing, text_empty, no_work, parse_fail, owner_mismatch,
--- then sampleTip adds dwell_short or matched. Fogged plots are never read.
+-- Construction text -> quoted civ, city, label and science (number or nil).
+-- Logs the parse stage and returns nil when the text is not a construction tooltip.
+local function parseTip(text,x,y)
+    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
+    if not work then
+        if text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
+        else tipLog(x,y,"no_work","") end
+        return
+    end
+    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
+    local a,b,c=quote(civ),quote(city),quote(work)
+    if not (a and b and c) then
+        note("format")
+        tipLog(x,y,"parse_fail",(a and b) and "label" or "owner")
+        return
+    end
+    -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
+    local science
+    for line in text:gmatch("[^\n]+") do
+        local n=line:match("^%s*%+?(%d+%.?%d*)[^%d\n]-과학%s*$") or line:match("^%s*과학%s*:?%s*%+?(%d+%.?%d*)%s*$")
+        if n then
+            if science then science=nil break end
+            science=n
+        end
+    end
+    return a,b,c,tonumber(science)
+end
+
+-- C06: owner id from the tooltip's civilization name, among players already met.
+-- Returns me for my own name, nil when unknown or ambiguous. No plot state is read.
+local function ownerByName(me,name)
+    local ok,mine=pcall(function() return publicName(PlayerConfigurations[me]) end)
+    if ok and mine==name then return me end
+    local dip=Players[me]:GetDiplomacy()
+    local found
+    for _,group in ipairs({PlayerManager.GetAliveMajors(),PlayerManager.GetAliveMinors()}) do
+        for _,player in ipairs(group) do
+            local id=player:GetID()
+            if id~=me and dip:HasMet(id) and not excluded(id) then
+                local good,label=pcall(function() return publicName(PlayerConfigurations[id]) end)
+                if good and label==name then
+                    if found and found~=id then return nil end
+                    found=id
+                end
+            end
+        end
+    end
+    return found
+end
+
+-- The game rewrites the tooltip text only on mouse input (PlotToolTip.RealizeNewPlotTooltipMouse);
+-- a cursor tile changed by scrolling keeps the previous tile's text. prevText is the last text
+-- sampled on a different tile.
+local tipCursor, lastText, prevText
+
+-- Stages, in order: unexplored (no tooltip), fog (no construction text), fog_stale,
+-- missing, text_empty, no_work, parse_fail, not_foreign, owner_mismatch / fog_owner_unknown,
+-- plot_mismatch, then sampleTip adds dwell_short, matched or fog_matched.
+-- Fogged plots: only IsVisible/IsRevealed and the on-screen tooltip text are read.
 local function readTip(me)
     tipStage="cursor"
     local id=UI and UI.GetCursorPlotID and UI.GetCursorPlotID()
@@ -226,13 +286,27 @@ local function readTip(me)
     local root,ctl=tooltip()
     local shown=root and root:IsHidden()==false
     local raw=ctl and ctl:GetText()
+    if id~=tipCursor then prevText,tipCursor=lastText,id end
+    lastText=raw
     local hasWork=type(raw)=="string" and raw:find("(건설",1,true)~=nil
-    if not PlayersVisibility[me]:IsVisible(x,y) then
+    local vis=PlayersVisibility[me]
+    if not vis:IsVisible(x,y) then
         note("fog")
         tipStage="fog"
-        -- C05 live: one line per fogged tile under the cursor was noise; keep construction text only.
-        if shown and hasWork then tipLog(x,y,"fog","work") end
-        return
+        -- Unexplored: the game shows no tooltip (PlotToolTip.ShowPlotInfo checks IsRevealed).
+        if not vis:IsRevealed(x,y) then tipStage="unexplored" return end
+        -- C05 live: one line per fogged tile under the cursor was noise; construction text only.
+        if not (shown and hasWork) then return end
+        -- C06: revealed fog. The tooltip shows the plot's current state; read only that text.
+        if raw==prevText then tipLog(x,y,"fog_stale","") return end
+        local a,b,c,science=parseTip(normalize(raw),x,y)
+        if not a then return end
+        local owner=ownerByName(me,a)
+        if owner==me then tipLog(x,y,"not_foreign","own") return end
+        if not owner then tipLog(x,y,"fog_owner_unknown","") return end
+        tipStage="candidate"
+        return {value="["..a..","..b..","..c.."]",id=id,owner=owner,
+            label=c,science=science,x=x,y=y,fog=true}
     end
     local plot=Map.GetPlot(x,y)
     local owner=plot:GetOwner()
@@ -248,23 +322,10 @@ local function readTip(me)
     end
     if not ctl then note("missing") tipLog(x,y,"missing","") return end
     if not shown then note("hidden") tipStage="hidden" return end
-    local text=raw
-    if type(text)~="string" or text=="" then tipLog(x,y,"text_empty","") return end
+    if type(raw)~="string" or raw=="" then tipLog(x,y,"text_empty","") return end
     note("text")
-    text=normalize(text)
-    local work=text:match("\n[ \t]*([^\n]-)%s*%(건설%s*중%s*%)")
-    if not work then
-        if text:find("건설",1,true) then tipLog(x,y,"parse_fail","work")
-        else tipLog(x,y,"no_work","") end
-        return
-    end
-    local civ,city=text:match("소유자%s*:%s*([^%(\n]-)%s*%(%s*([^%)\n]-)%s*%)")
-    local a,b,c=quote(civ),quote(city),quote(work)
-    if not (a and b and c) then
-        note("format")
-        tipLog(x,y,"parse_fail",(a and b) and "label" or "owner")
-        return
-    end
+    local a,b,c,science=parseTip(normalize(raw),x,y)
+    if not a then return end
     local owning=Cities.GetPlotPurchaseCity(plot)
     local why
     if not owning then why="nocity"
@@ -287,19 +348,13 @@ local function readTip(me)
         tipLog(x,y,"plot_mismatch",row and "label" or "none")
         return
     end
-    -- Yield lines are "<n><icon><name>"; the icon may survive as a glyph.
-    local science
-    for line in text:gmatch("[^\n]+") do
-        local n=line:match("^%s*%+?(%d+%.?%d*)[^%d\n]-과학%s*$") or line:match("^%s*과학%s*:?%s*%+?(%d+%.?%d*)%s*$")
-        if n then
-            if science then science=nil break end
-            science=n
-        end
-    end
     tipStage="candidate"
     return {value="["..a..","..b..","..c.."]", id=plot:GetIndex(),owner=owner,
-        label=c,science=tonumber(science),x=x,y=y}
+        label=c,science=science,x=x,y=y}
 end
+
+-- C06: fog_tooltip work lines already printed this turn, by tile, text and science.
+local fogSent={}
 
 -- Revalidate even on immediate event scans between UI polls.
 -- A candidate dropped before about one second is logged as dwell_short with the reason.
@@ -307,7 +362,7 @@ local function sampleTip(me,dt)
     local ok,t=pcall(readTip,me)
     if not ok then note("error") tipStage="error" t=nil end
     local same=t and candidate and candidate.id==t.id and candidate.owner==t.owner
-        and candidate.value==t.value and candidate.science==t.science
+        and candidate.value==t.value and candidate.science==t.science and candidate.fog==t.fog
     if same then
         held=held+dt
         t.accepted=candidate.accepted
@@ -325,9 +380,21 @@ local function sampleTip(me,dt)
     if t and held>=1 then
         if not t.accepted then
             t.accepted=true
-            tipLog(t.x,t.y,"matched","")
+            if t.fog then
+                tipLog(t.x,t.y,"fog_matched","")
+                local key=t.id..":"..t.value..":"..tostring(t.science)
+                if not fogSent[key] then
+                    fogSent[key]=true
+                    event(string.format('"work":[%d,%d,%d,%s,%s,"fog_tooltip"]',
+                        t.owner,t.x,t.y,t.label,t.science and tostring(t.science) or "null"))
+                end
+            else
+                tipLog(t.x,t.y,"matched","")
+            end
         end
         note("matched")
+        -- hint and sites stay current-sight only; fog observations are the work line above.
+        if t.fog then return "null" end
         return t.value
     end
     return "null"
@@ -527,6 +594,7 @@ local function update(dt)
 end
 local function beginTurn()
     reported,tipSeen,candidate,held,hint,elapsed,lastDetail,lastCursor={},{},nil,0,"null",0,nil,nil
+    fogSent={}
     refresh()
 end
 Events.LoadScreenClose.Add(function()
