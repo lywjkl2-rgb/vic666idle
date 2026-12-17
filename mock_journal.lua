@@ -4,6 +4,16 @@
 -- "MOCK violations <n>". check_c07_mock.py validates the output.
 local MOD = arg[1] or "mod/VIC666Journal/UI/VIC666Journal.lua"
 
+-- C07 live: the game's Lua treats bytes 0x80-0x9F and 0xAD as %c (escaped as \u009d, \u008f,
+-- \u00ad ... inside Korean text). Emulate that locale for every pattern that uses %c.
+do
+	local gsub = string.gsub
+	string.gsub = function(s, pat, ...)
+		if type(pat) == "string" then pat = gsub(pat, "%%c", "%%z\1-\31\127-\159\173") end
+		return gsub(s, pat, ...)
+	end
+end
+
 violations = {}
 local function violate(what) table.insert(violations, what) end
 local function val(v) return function() return v end end
@@ -49,6 +59,8 @@ KO = {
 	LOC_POLICY_AGOGE = "아고게", LOC_POLICY_DISCIPLINE = "규율", LOC_PROMO_BATTLECRY = "함성",
 	LOC_PROMO_TORTOISE = "거북", LOC_GOV_MAGNUS = "마그누스", LOC_GOVPROMO_GROUNDBREAKER = "선구자",
 	LOC_GOODY_GOLD = "금 획득", LOC_QUOTE_CITY = 'Q"uo\\te\n도시', LOC_PROJECT_X = "프로젝트",
+	LOC_GOODY_HEAL = "[COLOR_FLOAT_MILITARY]유닛의 체력이 회복되었습니다.[ENDCOLOR]",
+	LOC_CITY_KOREAN = "투석병사 난마돌 청동 기술 정부 청사 중립적 신성의 반짝임",
 }
 GameInfo = {
 	Districts = tableOf({{DistrictType = "DISTRICT_CITY_CENTER", Name = "LOC_DISTRICT_CITY_CENTER"},
@@ -73,7 +85,9 @@ GameInfo = {
 	Governors = tableOf({{GovernorType = "GOVERNOR_THE_RESOURCE_MANAGER", Name = "LOC_GOV_MAGNUS"}}, "GovernorType"),
 	GovernorPromotions = tableOf({{GovernorPromotionType = "GOVERNOR_PROMOTION_RESOURCE_MANAGER_GROUNDBREAKER",
 		Name = "LOC_GOVPROMO_GROUNDBREAKER"}}, "GovernorPromotionType"),
-	GoodyHutSubTypes = tableOf({{SubTypeGoodyHut = "GOODYHUT_SMALL_GOLD", Description = "LOC_GOODY_GOLD", HashSeed = 61}}, "SubTypeGoodyHut"),
+	GoodyHutSubTypes = tableOf({{SubTypeGoodyHut = "GOODYHUT_SMALL_GOLD", Description = "LOC_GOODY_GOLD", HashSeed = 61},
+		{SubTypeGoodyHut = "GOODYHUT_HEAL", Description = "LOC_GOODY_HEAL", HashSeed = 62},
+		{SubTypeGoodyHut = "GOODYHUT_NO_TEXT", HashSeed = 63}}, "SubTypeGoodyHut"),
 }
 
 -- Local player 0 -----------------------------------------------------------------
@@ -208,8 +222,11 @@ fire("Combat", {[P.ATTACKER] = {[P.ID] = {player = 0, id = 200, type = 1}, MAX =
 	[P.DEFENDER] = {[P.ID] = {player = 1, id = 900, type = 1}, MAX = 100, FIN = 100}, [P.LOCATION] = {x = 13, y = 11}})
 fire("Combat", {[P.ATTACKER] = {[P.ID] = {player = 1, id = 900, type = 1}, MAX = 100, FIN = 0},
 	[P.DEFENDER] = {[P.ID] = {player = 2, id = 1, type = 1}, MAX = 100, FIN = 50}, [P.LOCATION] = {x = 40, y = 40}})
+local dead = enemyUnits[1][900]
+enemyUnits[1][900] = nil   -- as in the game: the killed unit is gone before the kill event
 fire("UnitKilledInCombat", 1, 900, 0, 200)
 fire("UnitKilledInCombat", 2, 1, 1, 900)
+enemyUnits[1][900] = dead
 inCombat = false
 step(17) -- JSON escaping of a name with quote, backslash and newline
 table.insert(cities, mkCity(102, "LOC_QUOTE_CITY", 20, 20, 0))
@@ -226,5 +243,15 @@ hotseat = true
 fire("GovernorPromoted", 0, 0, 0)
 fire("CityProductionChanged", 0, 100)
 hotseat = false
+step(20) -- C07.1: Korean text with bytes 0x80-0x9F / 0xAD stays raw UTF-8
+table.insert(cities, mkCity(103, "LOC_CITY_KOREAN", 21, 21, 0))
+fire("CityAddedToMap", 0, 103, 21, 21)
+step(21) -- C07.1: live DistrictAddedToMap arguments (7th = hash), percent from the 9th
+fire("DistrictAddedToMap", 0, 60, 101, 18, 33, 1, -1851407529, -12345, 0, 0, false)
+fire("DistrictAddedToMap", 0, 61, 101, 19, 37, 1, -1851407529)
+step(22) -- C07.1: reward markup removed, sub type kept, sub type without text
+fire("GoodyHutReward", 0, 200, 777, 1062)
+fire("GoodyHutReward", 0, 200, 777, 1063)
+fire("GoodyHutReward", 0, 200, 777, 9999)
 print("MOCK violations " .. #violations)
 for _, v in ipairs(violations) do print("MOCK violation " .. v) end

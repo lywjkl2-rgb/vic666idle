@@ -27,8 +27,8 @@ end
 local visible,owner,cityOwner,imp,camp=true,1,1,1,2
 local wonder,done=-1,false                                   -- C06.1: wonder on tile 0, completion
 local broken=false
-GameInfo.Improvements={[1]={ImprovementType="IMPROVEMENT_GOODY_HUT"},
-                       [2]={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP"}}
+GameInfo.Improvements={[1]={ImprovementType="IMPROVEMENT_GOODY_HUT",Name="부족 마을"},
+                       [2]={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP",Name="야만인 전초기지"}}
 local hiddenReads=0
 PlayersVisibility[0].IsVisible=function(_,x) return visible and x<2 end
 Map.GetPlot=function(x,y)
@@ -89,7 +89,7 @@ local function evtick(n)
 end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C06.1"')==1)
+assert(count('"version":"C06.2"')==1)
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -232,7 +232,7 @@ local byIndex=0
 Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
 cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
 Events.LoadScreenClose.fn()
-assert(count('"turn":5,"version":"C06.1"')==1)
+assert(count('"turn":5,"version":"C06.2"')==1)
 assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
 assert(hide.set==1 and hide.hidden==false)
 evtick(5)
@@ -431,6 +431,37 @@ away() hover("소유자: 로마(스털링)[NEWLINE]피라미드")
 assert(count('"turn":9,"work":[1,0,0,"피라미드",null,"fog_complete"]')==1)
 assert(hiddenReads==0 and fogCity==0)
 visible,done,wonder,tipText=true,false,-1,TEXT
+
+-- C06.2 (C07 live, turn 23): camp found in revealed fog by its tooltip, never by a plot read.
+turn=10
+local CAMP="평원 (언덕)[NEWLINE]------------------[NEWLINE]야만인 전초기지[NEWLINE]2[ICON_Production]생산력[NEWLINE]1[ICON_Food]식량"
+Events.LocalPlayerTurnBegin.fn()
+visible,revealed=false,false
+hiddenReads=0
+Events.PlotVisibilityChanged.fn()
+cursorId,tipText=1,"초원" evtick(2)
+cursorId,tipText=0,CAMP evtick(4)                            -- unexplored: nothing
+assert(count('"turn":10,"point":["seen","camp"')==0)
+revealed=true
+cursorId,tipText=1,"초원" evtick(2)
+cursorId,tipText=0,CAMP evtick(2)
+assert(count('"turn":10,"point":["seen","camp",0,0,"fog_tooltip"]')==1)
+cursorId,tipText=1,"초원" evtick(2)
+cursorId,tipText=0,CAMP evtick(2)
+assert(count('"turn":10,"point":["seen","camp",0,0,"fog_tooltip"]')==1)  -- once while remembered
+cursorId=1 evtick(2)                                         -- scrolled: tile 1 keeps tile 0's text
+assert(count('"turn":10,"tip":[1,0,"fog_stale","point"]')==1 and count('"turn":10,"point":["seen","camp",1,0')==0)
+assert(count('"turn":10,"point":["gone","hut",0,0,"fog_tooltip"]')==1)  -- the hut remembered there
+assert(hiddenReads==0 and fogCity==0)
+-- Seen again in sight: "back" when it is there, then normal tracking.
+visible=true
+camp,imp=2,-1
+cursorId,tipText=1,"초원"
+scan()
+assert(count('"turn":10,"point":["back","camp",0,0,""]')==0)   -- tile 0 holds no camp in this fixture
+assert(count('"turn":10,"point":["gone","camp",0,0,"on_return"]')==1)
+visible,camp,imp=true,2,1
+tipText=TEXT
 
 -- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
 assert(count('"fog",""]')==0)

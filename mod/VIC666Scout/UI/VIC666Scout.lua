@@ -12,7 +12,10 @@
 --      GameInfo and printed as "fog_complete" / "site_complete"; hint stays construction only.
 --      Final review: any "약탈" text rejects the tooltip; every work line (fog or sight) is
 --      printed once per turn per exact array.
-local VERSION = "C06.1"
+-- C06.2 (C07 live, turn 23): a barbarian camp seen only while a unit moved was found later in
+--      revealed fog, and nothing was logged. A hut or camp named on a revealed-fog tooltip is
+--      logged once as point "seen" with detail "fog_tooltip" (text only, no plot read).
+local VERSION = "C06.2"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -325,6 +328,43 @@ local tipCursor, lastText, prevText
 -- missing, text_empty, no_work, parse_fail, not_foreign, owner_mismatch / fog_owner_unknown,
 -- plot_mismatch, then sampleTip adds dwell_short, matched or fog_matched.
 -- Fogged plots: only IsVisible/IsRevealed and the on-screen tooltip text are read.
+-- C06.2: hut/camp names as the tooltip prints them, from GameInfo.Improvements.
+local pointNames
+local function fogPoint(x,y,raw,stale)
+    if not pointNames then
+        pointNames={}
+        each(GameInfo.Improvements,function(row)
+            local k
+            if row.ImprovementType=="IMPROVEMENT_GOODY_HUT" then k="hut"
+            elseif row.ImprovementType=="IMPROVEMENT_BARBARIAN_CAMP" then k="camp" end
+            if k and row.Name then
+                local ok,s=pcall(Locale.Lookup,row.Name)
+                if ok and type(s)=="string" and #s>0 then pointNames[s]=k end
+            end
+        end)
+    end
+    local found
+    for line in normalize(raw):gmatch("[^\n]+") do
+        local k=pointNames[line:match("^%s*(.-)%s*$")]
+        if k then
+            if found and found~=k then return end
+            found=k
+        end
+    end
+    if not found then return end
+    if stale then tipLog(x,y,"fog_stale","point") return end
+    local key=x..","..y
+    if remembered[key]==found then return end
+    -- The tooltip shows the tile as it is now: a different remembered kind is gone.
+    if remembered[key] then
+        print(string.format('VIC666C03|{"turn":%d,"point":["gone","%s",%d,%d,"fog_tooltip"]}',gameTurn(),remembered[key],x,y))
+    end
+    -- Remembered as out of sight: seeing it later gives "back", its absence "gone".
+    remembered[key]=found
+    inSight[key]=false
+    print(string.format('VIC666C03|{"turn":%d,"point":["seen","%s",%d,%d,"fog_tooltip"]}',gameTurn(),found,x,y))
+end
+
 local function readTip(me)
     tipStage="cursor"
     local id=UI and UI.GetCursorPlotID and UI.GetCursorPlotID()
@@ -349,6 +389,7 @@ local function readTip(me)
         tipStage="fog"
         -- Unexplored: the game shows no tooltip (PlotToolTip.ShowPlotInfo checks IsRevealed).
         if not vis:IsRevealed(x,y) then tipStage="unexplored" return end
+        if shown and type(raw)=="string" and raw~="" then fogPoint(x,y,raw,raw==prevText) end
         -- C05 live: one line per fogged tile under the cursor was noise; construction text only.
         if not (shown and hasWork) then return end
         -- C06: revealed fog. The tooltip shows the plot's current state; read only that text.

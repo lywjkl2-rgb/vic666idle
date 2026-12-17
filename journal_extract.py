@@ -8,6 +8,7 @@ work tree so journals do not end up in the public repository.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,39 @@ def default_log():
     if local:
         return Path(local) / "Firaxis Games" / "Sid Meier's Civilization VI" / "Logs" / "Lua.log"
     return Path("Lua.log")
+
+
+# C07 v1 (C07.1 live finding): the game's Lua escaped bytes 0x80-0x9F and 0xAD inside
+# Korean UTF-8 as \u00XX, so those journal lines are not UTF-8. The original bytes are
+# recoverable: each escape stands for exactly one byte of the original text.
+_ESCAPED = re.compile(rb"\\u00(8[0-9a-f]|9[0-9a-f]|ad)")
+
+
+def repair(payload):
+    """Restore a C07 v1 journal payload (bytes). Unchanged if it is already UTF-8
+    or if the restored bytes would not be UTF-8 either."""
+    try:
+        payload.decode("utf-8")
+        return payload
+    except UnicodeDecodeError:
+        pass
+    fixed = _ESCAPED.sub(lambda m: bytes([int(m.group(1), 16)]), payload)
+    try:
+        fixed.decode("utf-8")
+    except UnicodeDecodeError:
+        return payload
+    return fixed
+
+
+def read_lines(path):
+    """Lua.log lines as text; journal lines repaired first, other bytes replaced."""
+    prefix = PREFIX.encode()
+    with open(path, "rb") as f:
+        for raw in f:
+            if prefix in raw:
+                head, _, payload = raw.partition(prefix)
+                raw = head + prefix + repair(payload.rstrip(b"\r\n")) + b"\n"
+            yield raw.decode("utf-8", errors="replace")
 
 
 def parse(payload):
@@ -73,8 +107,7 @@ def main(argv=None):
     if inside_git(out):
         print(f"거부: {out} 는 Git 작업 폴더 안입니다. 저장소 밖 경로를 지정하세요.")
         return 2
-    with args.log.open(encoding="utf-8", errors="replace") as f:
-        segments, rejected = split(f)
+    segments, rejected = split(read_lines(args.log))
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(args.log.stat().st_mtime))
     out.mkdir(parents=True, exist_ok=True)
     for n, seg in enumerate(segments, 1):

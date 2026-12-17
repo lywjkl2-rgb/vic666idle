@@ -22,6 +22,12 @@ LEGACY["C04"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d
 LEGACY["C05"] = LEGACY["C04"][:2] + ("53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98",)
 LEGACY["C05.1"] = LEGACY["C04"][:2] + ("3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91",)
 LEGACY["C06"] = LEGACY["C04"][:2] + ("96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7",)
+LEGACY["C06.1"] = LEGACY["C04"][:2] + ("03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8",)
+# C07.1: the journal mod is updated the same way (C07 v1 wrote non-UTF-8 lines).
+JOURNAL_LEGACY = {"C07": ("dfe5d3142382118f816db91e999db8a146b3ac8e3691b3ad78b2666da6399339",
+                          "a7b01077791c27313c89a00e25d21ea2b687286e7614af26d9e06cfeaed03bb6",
+                          "90065917ea590f47d16ffd0c515f53dba8f4210153ed7fd61434b22312269fb5")}
+UPGRADES = {"VIC666Scout": (LEGACY, "C06.2"), "VIC666Journal": (JOURNAL_LEGACY, "C07.1")}
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -46,10 +52,11 @@ def install(game, mod=MOD):
         if all((target / p).is_file() and (target / p).read_bytes() == (source / p).read_bytes()
                for p in files):
             return "기존 모드 일치"
-        if mod == "VIC666Scout" and all((target / p).is_file() for p in files):
+        legacy, current = UPGRADES.get(mod, ({}, ""))
+        if legacy and all((target / p).is_file() for p in files):
             old = {p:(target/p).read_bytes() for p in files}
             digest = tuple(hashlib.sha256(data).hexdigest() for data in old.values())
-            version = next((v for v,hashes in LEGACY.items() if hashes==digest), None)
+            version = next((v for v,hashes in legacy.items() if hashes==digest), None)
             if version:
                 backup = game / "VIC666-backups" / version
                 for p,data in old.items():
@@ -78,7 +85,7 @@ def install(game, mod=MOD):
                             (base/p).write_bytes(old[p])
                             (base/p).replace(target/p)
                         raise
-                return version+" 백업 완료 · C06.1 업데이트 완료"
+                return version+" 백업 완료 · "+current+" 업데이트 완료"
         raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
     with tempfile.TemporaryDirectory(dir=mods) as stage:
         folder = Path(stage) / mod
@@ -200,8 +207,8 @@ def main():
     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C06.1 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
-    print("5  C01 + C06.1 + C07 설치 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
+    print("4  C06.2 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("5  C01 + C06.2 + C07.1 설치 또는 업데이트 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
     print("6  기존 Lua.log 일지 재생성 및 DB 대조")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
@@ -211,9 +218,9 @@ def main():
         return
     if choice in ("4", "5"):
         print("C01", install(game))
-        print("C06.1", install(game, "VIC666Scout"))
+        print("C06.2", install(game, "VIC666Scout"))
         if choice == "5":
-            print("C07", install(game, "VIC666Journal"))
+            print("C07.1", install(game, "VIC666Journal"))
             print("VIC666 Journal (C07)도 켜세요. 일지는 사용자 폴더의 .vic666에 자동 저장됩니다.")
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
