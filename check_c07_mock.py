@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import journal
 import journal_extract
 
 ROOT = Path(__file__).resolve().parent
@@ -25,6 +26,9 @@ EXPECTED = {
     16: ["combat", "combat"], 17: ["city_founded"], 18: ["governor_promoted"], 19: [],
     20: ["city_founded"], 21: ["district_added", "district_added"],
     22: ["hut_reward", "hut_reward", "hut_reward"],
+    23: ["improvement_added", "improvement_added", "tech_boost", "civic_boost",
+         "research_completed", "civic_completed", "policy_changed", "policy_changed",
+         "prod_completed", "prod_completed"],
 }
 SPEC_KINDS = {"city_founded", "district_added", "prod_changed", "prod_completed", "hut_reward",
               "wonder_found", "diplo_meet", "diplo_state", "pantheon_founded", "research_changed",
@@ -89,6 +93,27 @@ def main():
     check("C07.1 reward markup removed and sub type without text",
           [(x["reward"], x["reward_type"]) for x in steps[22]] ==
           [("유닛의 체력이 회복되었습니다.", "GOODYHUT_HEAL"), (None, "GOODYHUT_NO_TEXT"), (None, None)])
+    s23 = steps[23]
+    check("C07.2 own improvements once, other owner and pillaged skipped",
+          [(x["name"], x["type"], x["x"], x["y"]) for x in s23[:2]] ==
+          [("농장", "IMPROVEMENT_FARM", 5, 5), ("광산", "IMPROVEMENT_MINE", 6, 6)])
+    check("C07.2 boosts once per item, completion knows the boost",
+          [(x["kind"], x["name"], x.get("boosted")) for x in s23[2:6]] ==
+          [("tech_boost", "청동 기술", None), ("civic_boost", "정치 철학", None),
+           ("research_completed", "청동 기술", True), ("civic_completed", "장인정신", False)])
+    check("C07.2 policy swap without its event found at turn end",
+          sorted((x["slot"], x["name"], x["src"]) for x in s23[6:8]) ==
+          [(0, "규율", "turn_end"), (1, "아고게", "turn_end")])
+    check("C07.2 duplicate completion in one turn written once",
+          [x["turn"] for x in s23[8:]] == [24, 25])
+    bad = []
+    for line in lines:
+        if "VIC666J|" in line:
+            try:
+                journal.parse(line.partition("VIC666J|")[2])
+            except ValueError:
+                bad.append(line)
+    check("C07.2 every mock line accepted by journal.py", bad == [])
 
     # extractor: split by load marker, refuse a path inside Git
     log = ["noise\n", "[1] VIC666Journal: VIC666 Journal loaded (C07 v1)\n"]

@@ -1,4 +1,4 @@
-"""C07.1: launcher upgrades of installed C06.1 Scout and C07 Journal, and v1 log repair."""
+"""C07.1/C07.2: launcher upgrades of installed C06.1 Scout and C07 Journal, and v1 log repair."""
 import subprocess
 import tempfile
 import unittest
@@ -33,11 +33,17 @@ class Upgrade(unittest.TestCase):
             self.assertTrue((game / "VIC666-backups" / old / "UI" / f"{mod}.lua").is_file())
             self.assertEqual(launcher.install(game, mod), "기존 모드 일치")
 
-    def test_journal_c07_to_c071(self):
-        self.check_upgrade("VIC666Journal", "b6e5bf7", "C07", "C07.1")
+    def test_journal_c07_to_current(self):
+        self.check_upgrade("VIC666Journal", "b6e5bf7", "C07", "C07.2")
 
-    def test_scout_c061_to_c062(self):
-        self.check_upgrade("VIC666Scout", "b6e5bf7", "C06.1", "C06.2")
+    def test_journal_c071_to_c072(self):
+        self.check_upgrade("VIC666Journal", "8075489", "C07.1", "C07.2")
+
+    def test_scout_c061_to_current(self):
+        self.check_upgrade("VIC666Scout", "b6e5bf7", "C06.1", "C06.3")
+
+    def test_scout_c062_to_c063(self):
+        self.check_upgrade("VIC666Scout", "8075489", "C06.2", "C06.3")
 
     def test_unknown_files_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:

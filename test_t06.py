@@ -53,10 +53,10 @@ class FogTests(unittest.TestCase):
         self.assertFalse(self.sample(16))
 
     def test_c061_original(self):
-        # C07.1 branch ships C06.2 (C06.1 + fog tooltip hut/camp); C06.1 is LEGACY["C06.1"].
+        # C07.2 branch ships C06.3 (C06.2 + fog point name lookup); C06.2 is LEGACY["C06.2"].
         lua = Path(__file__).parent / "mod/VIC666Scout/UI/VIC666Scout.lua"
         self.assertEqual(hashlib.sha256(lua.read_bytes()).hexdigest(),
-                         "0d7b156abde5e1398aa2a2cd997e735c803f4eea3afcf27aea83f8f81d09d2fc")
+                         "593cadd4ff55bb68e8be00b14d82d6d791ed7772fddcadb5b1bc24e6ca7543ac")
 
     def test_event_before_sample_unknown_and_future(self):
         self.observe(16)

@@ -15,7 +15,13 @@
 -- C06.2 (C07 live, turn 23): a barbarian camp seen only while a unit moved was found later in
 --      revealed fog, and nothing was logged. A hut or camp named on a revealed-fog tooltip is
 --      logged once as point "seen" with detail "fog_tooltip" (text only, no plot read).
-local VERSION = "C06.2"
+-- C06.3 (C07.1 live, turn 17): the camp under the cursor in revealed fog still gave no line.
+--      Hut and camp names now come from direct GameInfo lookups (row iteration is only the
+--      fallback, and each() accepts userdata tables), a tooltip line may carry a suffix after
+--      the name, and the name counts are printed once at load: "ui":["names",work,point].
+--      A revealed-fog tooltip that mentions a barbarian or village but matches no name is
+--      logged once per tile per turn as tip "fog_point_miss" with the line, for the next live test.
+local VERSION = "C06.3"
 local last = nil
 local function quote(name)
     if not name then return nil end
@@ -225,11 +231,13 @@ end
 -- City centres and internal-only districts are left out.
 local workNames
 local function each(t,fn)
-    if type(t)~="table" then return end
+    -- C06.3: GameInfo tables may be userdata with a __call iterator.
+    if type(t)~="table" and type(t)~="userdata" then return end
     local ok,it=pcall(function() return t() end)
     if ok and type(it)=="function" then
         for row in it do fn(row) end
     else
+        if type(t)~="table" then return end
         for _,row in pairs(t) do if type(row)=="table" then fn(row) end end
     end
 end
@@ -330,28 +338,68 @@ local tipCursor, lastText, prevText
 -- Fogged plots: only IsVisible/IsRevealed and the on-screen tooltip text are read.
 -- C06.2: hut/camp names as the tooltip prints them, from GameInfo.Improvements.
 local pointNames
-local function fogPoint(x,y,raw,stale)
-    if not pointNames then
-        pointNames={}
-        each(GameInfo.Improvements,function(row)
-            local k
-            if row.ImprovementType=="IMPROVEMENT_GOODY_HUT" then k="hut"
-            elseif row.ImprovementType=="IMPROVEMENT_BARBARIAN_CAMP" then k="camp" end
-            if k and row.Name then
-                local ok,s=pcall(Locale.Lookup,row.Name)
-                if ok and type(s)=="string" and #s>0 then pointNames[s]=k end
-            end
-        end)
+local POINT_TYPES={IMPROVEMENT_GOODY_HUT="hut",IMPROVEMENT_BARBARIAN_CAMP="camp"}
+local function addPointName(row,k)
+    if type(row)~="table" and type(row)~="userdata" then return end
+    local ok,s=pcall(function() return Locale.Lookup(row.Name) end)
+    if ok and type(s)=="string" and #s>0 then pointNames[s]=k end
+end
+local function points()
+    if pointNames then return pointNames end
+    pointNames={}
+    for t,k in pairs(POINT_TYPES) do
+        local ok,row=pcall(function() return GameInfo.Improvements[t] end)
+        if ok then addPointName(row,k) end
     end
+    each(GameInfo.Improvements,function(row)
+        local k=POINT_TYPES[row.ImprovementType]
+        if k then addPointName(row,k) end
+    end)
+    return pointNames
+end
+local function count(t)
+    local n=0
+    for _ in pairs(t) do n=n+1 end
+    return n
+end
+-- A line is the name alone, or the name and a suffix after a space or bracket.
+-- Trim with explicit ASCII blanks: in the game %s may also match bytes inside Korean UTF-8.
+local function pointKind(line)
+    line=line:gsub("^[ \t]+",""):gsub("[ \t]+$","")
+    local k=pointNames[line]
+    if k then return k end
+    for name,kind in pairs(pointNames) do
+        if line:sub(1,#name)==name then
+            local rest=line:sub(#name+1,#name+1)
+            if rest==" " or rest=="(" then return kind end
+        end
+    end
+end
+local MISS_WORDS={"야만인","마을","Barbarian","Village"}
+local function fogPoint(x,y,raw,stale)
+    points()
     local found
-    for line in normalize(raw):gmatch("[^\n]+") do
-        local k=pointNames[line:match("^%s*(.-)%s*$")]
+    local text=normalize(raw)
+    for line in text:gmatch("[^\n]+") do
+        local k=pointKind(line)
         if k then
             if found and found~=k then return end
             found=k
         end
     end
-    if not found then return end
+    if not found then
+        if stale then return end
+        for _,w in ipairs(MISS_WORDS) do
+            local line=text:match("[^\n]*"..w.."[^\n]*")
+            if line then
+                line=line:gsub('[%z\1-\31\127"\\]',"")
+                if #line>180 then line="long" end
+                tipLog(x,y,"fog_point_miss",line)
+                return
+            end
+        end
+        return
+    end
     if stale then tipLog(x,y,"fog_stale","point") return end
     local key=x..","..y
     if remembered[key]==found then return end
@@ -714,6 +762,10 @@ end
 Events.LoadScreenClose.Add(function()
     remembered,inSight,uiSeen,last,lastPantheon,lastChosen={},{},{},nil,nil,nil
     event('"version":"'..VERSION..'"')
+    pointNames,workNames=nil,nil
+    local okw,w=pcall(names)
+    local okp,p=pcall(points)
+    event(string.format('"ui":["names",%d,%d]',okw and count(w) or -1,okp and count(p) or -1))
     -- SetUpdate frames need a shown context. This context has no controls, so showing it draws nothing.
     local ok,hidden=pcall(function() return ContextPtr:IsHidden() end)
     if ok and hidden~=nil then

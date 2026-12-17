@@ -16,11 +16,12 @@ LABELS = dict(city_founded="도시 건설", district_added="지구 배치", prod
               diplo_meet="첫 조우", diplo_state="외교 변화", pantheon_founded="종교관 창시",
               research_changed="연구 변경", civic_changed="사회제도 변경", policy_changed="정책 변경",
               unit_promoted="유닛 진급", governor_promoted="총독 진급", combat="전투",
-              journal_start="일지 시작")
+              journal_start="일지 시작", improvement_added="시설 건설", tech_boost="기술 유레카",
+              civic_boost="사회제도 영감", research_completed="연구 완료", civic_completed="사회제도 완료")
 FIELDS = dict(city="도시", name="이름", x="X", y="Y", unit="유닛", reward="보상",
               other_id="상대 번호", other_name="상대", state="관계", belief_id="종교관 ID",
               belief_index="종교관 번호", slot="슬롯", promo="진급", gov="총독",
-              attacker="공격", defender="방어", result="결과")
+              attacker="공격", defender="방어", result="결과", reward_type="보상 종류")
 RESULTS = dict(both_survived="양측 생존", defender_killed="방어자 전사",
                attacker_killed="공격자 전사", my_unit_lost="내 유닛 전사", enemy_unit_killed="적 유닛 처치")
 CHECKS = ("city_founded", "hut_reward", "diplo_meet", "pantheon_founded")

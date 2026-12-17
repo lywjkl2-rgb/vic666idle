@@ -89,7 +89,8 @@ local function evtick(n)
 end
 dofile("mod/VIC666Scout/UI/VIC666Scout.lua")
 Events.LoadScreenClose.fn()
-assert(count('"version":"C06.2"')==1)
+assert(count('"version":"C06.3"')==1)
+assert(count('"ui":["names",')==1 and count(',2]}')>=1)        -- C06.3: hut + camp names found
 
 -- C03: hint after about one second on a visible foreign construction tooltip.
 tick(3)
@@ -232,7 +233,7 @@ local byIndex=0
 Map.GetPlotByIndex=function(id) byIndex=byIndex+1 return {GetX=val(id%3),GetY=val(0)} end
 cursorId,tipText,tip,owner,cityOwner,visible,imp,camp=0,TEXT,true,1,1,true,1,2
 Events.LoadScreenClose.fn()
-assert(count('"turn":5,"version":"C06.2"')==1)
+assert(count('"turn":5,"version":"C06.3"')==1)
 assert(count('"turn":5,"ui":["context","hidden"]')==1 and count('"turn":5,"ui":["context","unhidden"]')==1)
 assert(hide.set==1 and hide.hidden==false)
 evtick(5)
@@ -461,6 +462,31 @@ scan()
 assert(count('"turn":10,"point":["back","camp",0,0,""]')==0)   -- tile 0 holds no camp in this fixture
 assert(count('"turn":10,"point":["gone","camp",0,0,"on_return"]')==1)
 visible,camp,imp=true,2,1
+tipText=TEXT
+
+-- C06.3 (C07.1 live, turn 17): GameInfo.Improvements read by key only (no row iteration),
+-- a suffix after the camp name, and a near miss logged with the line.
+turn=11
+GameInfo.Improvements=setmetatable({},{__index={
+    IMPROVEMENT_GOODY_HUT={ImprovementType="IMPROVEMENT_GOODY_HUT",Name="부족 마을"},
+    IMPROVEMENT_BARBARIAN_CAMP={ImprovementType="IMPROVEMENT_BARBARIAN_CAMP",Name="야만인 전초기지"}}})
+Events.LoadScreenClose.fn()
+assert(count('"turn":11,"ui":["names",')==1 and count('"turn":11,"ui":["names",-1')==0)
+assert(count('"turn":11,"version":"C06.3"')==1)
+visible,revealed=false,true
+hiddenReads=0
+Events.PlotVisibilityChanged.fn()
+cursorId,tipText=1,"초원" evtick(2)
+cursorId,tipText=0,"평원[NEWLINE]  야만인 전초기지 (약탈됨)  [NEWLINE]1[ICON_Food]식량" evtick(2)
+assert(count('"turn":11,"point":["seen","camp",0,0,"fog_tooltip"]')==1)
+cursorId,tipText=1,"초원[NEWLINE]야만인의 땅" evtick(2)
+assert(count('"turn":11,"tip":[1,0,"fog_point_miss","야만인의 땅"]')==1)
+assert(count('"turn":11,"point":["seen"')==1)
+cursorId,tipText=0,"평원" evtick(2)
+cursorId,tipText=1,"초원[NEWLINE]야만인의 땅" evtick(2)
+assert(count('"turn":11,"tip":[1,0,"fog_point_miss"')==1)    -- once per tile per turn
+assert(hiddenReads==0 and fogCity==0)
+visible,revealed=true,true
 tipText=TEXT
 
 -- C05 live: fog is logged only under a construction tooltip (no per-tile noise).
