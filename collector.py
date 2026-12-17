@@ -14,6 +14,7 @@ from pathlib import Path
 # Gemini's modules use top-level imports from src.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 import c03_adapter
+from site_tracker import SiteObservationTracker, FOG, DIRECT
 
 PREFIX = b"VIC666|"
 LOADED = b"vic666 collector loaded (C01 v0.1)"
@@ -49,6 +50,11 @@ class Collector:
             CREATE TABLE IF NOT EXISTS conflicts(
                 segment TEXT, turn INTEGER, cities INTEGER,
                 PRIMARY KEY(segment, turn, cities));
+            CREATE TABLE IF NOT EXISTS observation_events(
+                seq INTEGER PRIMARY KEY, segment TEXT NOT NULL, turn INTEGER NOT NULL,
+                scout_seq INTEGER, kind TEXT NOT NULL, payload TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS unique_work_event ON observation_events(
+                segment, turn, payload) WHERE kind='work';
         """)
         scout.setup(db)
         self.reset()
@@ -59,75 +65,73 @@ class Collector:
         self.last_evaluation = None
         self.event_turn = -1
         self.c03_events = []
-        self.fog_work = {}
-        self.pending_fog = []
-        self.direct_sites = {}
+        # C06.1 filters the local player in Lua. Player zero may be a rival.
+        self.tracker = SiteObservationTracker(own_id=None)
+        self.pending_work = []
         self.contacts = set()
+        self.current_sites = []
         self.sample_turn = -1
+        self.scout_seq = None
+
+    @property
+    def fog_work(self):
+        return {r.coord: r for r in self.tracker.records.values() if r.origin in FOG}
 
     def advance_events(self, turn):
         if turn > self.event_turn:
             self.event_turn = turn
             self.c03_events.clear()
-            self.pending_fog.clear()
+            self.pending_work.clear()
 
-    def remember_fog(self, turn, work):
-        owner, x, y, name, science, _ = work
-        if owner not in self.contacts or not self.allow_fog_tooltip:
-            return False
-        coord = x, y
-        direct = self.direct_sites.get(coord)
-        if direct and direct["last_seen_turn"] >= turn:
-            return False
-        previous = self.fog_work.get(coord, {}).get("work", direct)
-        first = turn
-        if previous and previous["owner"] == owner and previous["district"] == name:
-            first = previous["first_seen_turn"]
-        self.fog_work[coord] = dict(turn=turn, work={
-            "owner": owner, "coord": [x, y], "district": name, "science": science,
-            "source_type": "fog_tooltip", "status": "fog_tooltip",
-            "observed_turn": turn, "first_seen_turn": first})
-        return True
+    def store_event(self, event, kind):
+        # Store only the relevant fields. No raw log lines or unrelated metadata.
+        payload = {kind: event[kind]}
+        if kind == "pantheon" and "why" in event:
+            payload["why"] = event["why"]
+        with self.db:
+            return self.db.execute(
+                "INSERT OR IGNORE INTO observation_events(segment,turn,scout_seq,kind,payload)"
+                " VALUES(?,?,?,?,?)",
+                (self.segment, event["turn"], self.scout_seq, kind,
+                 json.dumps(payload, ensure_ascii=False, allow_nan=False))).rowcount
+
+    def apply_work(self, work):
+        return self.tracker.ingest_c06_work(self.event_turn, work, self.contacts,
+                                             self.current_sites, self.allow_fog_tooltip)
 
     def update_sites(self, sample):
-        turn = self.sample_turn = sample["turn"]
-        self.contacts = {pid for pid, _, _ in sample["contacts"]}
-        if turn == self.event_turn:
-            for work in self.pending_fog:
-                self.remember_fog(turn, work)
-            self.pending_fog.clear()
-        for pid, x, y, kind, name, done in sample["sites"]:
-            coord = x, y
-            previous = self.fog_work.pop(coord, {}).get("work", self.direct_sites.get(coord))
-            first = turn
-            if previous and previous["owner"] == pid and previous["district"] == name:
-                first = previous["first_seen_turn"]
-            self.direct_sites[coord] = dict(owner=pid, coord=coord, district=name, kind=kind,
-                status="completed" if done else "under_construction",
-                first_seen_turn=first, last_seen_turn=turn)
+        self.sample_turn = sample["turn"]
+        self.contacts = {str(pid) for pid, _, _ in sample["contacts"]}
+        self.current_sites = sample["sites"]
+        self.tracker.sample(self.sample_turn, self.current_sites)
+        if self.sample_turn == self.event_turn:
+            # C06.1 may emit work before its matching VIC666S line.
+            pending = self.pending_work
+            self.pending_work = []
+            for work in pending:
+                if not self.apply_work(work) and work[5] in DIRECT:
+                    self.pending_work.append(work)
 
     def snapshot_events(self, sample):
-        visible = {(site[1], site[2]) for site in sample["sites"]}
-        events = [ev for coord, ev in self.fog_work.items()
-                  if coord not in visible and ev["turn"] <= sample["turn"]
-                  and ev["work"]["owner"] in self.contacts]
-        if sample["turn"] != self.event_turn:
-            return events
-        for event in self.c03_events:
-            work = event.get("work")
-            if isinstance(work, list) and len(work) == 6:
-                # Only verified, visible construction receives direct science.
-                owner, x, y, name, science, status = work
-                matched = status == "site" and [owner, x, y, "district", name, False] in sample["sites"]
-                event = dict(event, work={"owner": owner, "coord": [x, y], "district": name,
-                                          "status": status, "science": science if matched else None})
-            events.append(event)
+        events = list(self.c03_events) if self.event_turn == sample["turn"] else []
+        for rec in self.tracker.records.values():
+            if rec.last_seen_turn > sample["turn"]:
+                continue
+            if rec.origin not in FOG and rec.coord not in self.tracker.visible:
+                continue
+            status = rec.origin
+            if status == "direct_vision":
+                status = "site_complete" if rec.state == "complete" else "site"
+            events.append(dict(turn=rec.last_seen_turn, work=dict(
+                owner=int(rec.owner), coord=list(rec.coord), district=rec.name,
+                science=rec.science, observed_turn=rec.last_seen_turn,
+                first_seen_turn=rec.first_seen_turn, status=status, source_type=rec.origin)))
         return events
 
     def evaluate_latest(self, *, new_sample=False, **options):
         """Evaluate only the current segment's last saved scout sample."""
         row = self.db.execute(
-            "SELECT sample FROM scout WHERE segment=? ORDER BY seq DESC LIMIT 1",
+            "SELECT sample,seq FROM scout WHERE segment=? ORDER BY seq DESC LIMIT 1",
             (self.segment,),
         ).fetchone()
         if row is None:
@@ -135,11 +139,9 @@ class Collector:
         d = json.loads(row[0])
         self.advance_events(d["turn"])
         if new_sample:
+            self.scout_seq = row[1]
             self.update_sites(d)
         options.setdefault("allow_fog_tooltip", self.allow_fog_tooltip)
-        visible = {(site[1], site[2]) for site in d["sites"]}
-        sites = [dict(site, source_type="direct_vision" if pos in visible else "stale_memory")
-                 for pos, site in self.direct_sites.items()]
         met = {pid for pid, kind, _ in d["contacts"] if kind == "major"}
         minors = {pid for pid, kind, _ in d["contacts"] if kind == "minor"}
         owners = {land[0] for land in d.get("lands", ())} - minors
@@ -149,13 +151,12 @@ class Collector:
             "turn": d["turn"], "visible_tiles": d["visible"], "explored_tiles": d["revealed"],
             "contacts": [{"civ_id": str(pid), "official_met": pid in met}
                          for pid in sorted(met | owners)],
-            "sites": sites,
             "met_minors": sorted(minors),
             "villages": [{"coord": (x, y), "distance": dist}
                          for x, y, kind, dist in points if kind == "hut" and dist > 0],
             "outposts": [{"coord": (x, y), "dist_city": dist}
                          for x, y, kind, dist in points if kind == "camp" and dist >= 0],
-        }, **options)
+        }, tracker=self.tracker, **options)
 
     def feed(self, line):
         if scout.PREFIX in line:
@@ -184,9 +185,15 @@ class Collector:
                     if (not isinstance(work, list) or len(work) != 6
                             or not all(map(scout.number, work[:3]))
                             or not scout.label(work[3])
-                            or work[5] not in ("site", "tooltip-only", "conflict", "fog_tooltip")
+                            or work[5] not in (*DIRECT, *FOG, "tooltip-only", "conflict")
                             or (work[4] is not None and (type(work[4]) not in (int, float)
                                                        or not math.isfinite(work[4])))):
+                        return "C03 형식 오류"
+                if "tip" in event:
+                    tip = event["tip"]
+                    if (not isinstance(tip, list) or len(tip) not in (3, 4)
+                            or not all(map(scout.number, tip[:2]))
+                            or not all(isinstance(v, str) for v in tip[2:])):
                         return "C03 형식 오류"
                 if "pantheon_chosen" in event:
                     chosen = event["pantheon_chosen"]
@@ -202,20 +209,39 @@ class Collector:
                         "fog_stale": " · 이전 칸 문구 제외",
                         "fog_owner_unknown": " · 소유자 미확인으로 제외",
                     }.get(str(tip[2]), "")
+                    if tip[2:] == ["plot_mismatch", "complete"]:
+                        message += " · 완공 상태 불일치"
+                    if tip[2:] == ["parse_fail", "multi"]:
+                        message += " · 지구 또는 불가사의 이름 중복"
+                    if tip[2:] == ["parse_fail", "pillaged"]:
+                        message += " · 약탈 문구 제외"
                 if "point" in event:
                     message += scout.hut_event(self.db, self.segment, event["turn"], event["point"])
                 if event.keys() & {"tip", "point", "work", "pantheon", "pantheon_chosen"}:
+                    kind = next((k for k in ("work", "tip", "pantheon", "pantheon_chosen")
+                                 if k in event), None)
+                    if kind and not self.store_event(event, kind):
+                        return "동일 턴 공사 관측 중복"
                     self.advance_events(event["turn"])
+                    if tip and tip[2:] == ["not_foreign", "own"] and event["turn"] == self.event_turn:
+                        coord = tuple(tip[:2])
+                        self.tracker.retire_own_tile(self.event_turn, coord)
+                        self.pending_work = [w for w in self.pending_work if tuple(w[1:3]) != coord]
+                    work = event.get("work")
+                    if work and work[5] in (*DIRECT, *FOG):
+                        if event["turn"] < self.event_turn:
+                            self.tracker.note_older(event["turn"], work)
+                            return "역순 관측 보류"
+                        if self.sample_turn != self.event_turn:
+                            self.pending_work.append(work)
+                            return message + " · 정찰 표본 대기"
+                        if not self.apply_work(work):
+                            if work[5] in DIRECT:
+                                self.pending_work.append(work)
+                            return message + " · 관측 제외 · 직접 시야, 접촉 또는 상태 확인 필요"
+                        self.last_evaluation = self.evaluate_latest()
+                        return message
                     if event["turn"] == self.event_turn:
-                        work = event.get("work")
-                        if work and work[5] == "fog_tooltip":
-                            if self.sample_turn != self.event_turn:
-                                self.pending_fog.append(work)
-                                return message + " · 접촉 확인 대기"
-                            if not self.remember_fog(self.event_turn, work):
-                                return "안개 관측 제외 · 접촉 미확인, 직접 관측 우선 또는 설정 해제"
-                            self.last_evaluation = self.evaluate_latest()
-                            return message
                         self.c03_events.append(event)
                         # UI-only changes need not produce another VIC666S line.
                         if self.last_evaluation and self.last_evaluation.turn == self.event_turn:
@@ -225,7 +251,7 @@ class Collector:
                                 self.c03_events.pop()
                                 return "C03 형식 오류"
                 return message
-            except (ValueError, OverflowError, RecursionError):
+            except (ValueError, TypeError, OverflowError, RecursionError):
                 return "C03 형식 오류"
         if b"VIC666 Scout ready T03.3" in line:
             return "T03.3 정찰 모드 로드"

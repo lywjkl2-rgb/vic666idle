@@ -52,10 +52,10 @@ class FogTests(unittest.TestCase):
         self.assertIn("오류", self.observe(15, float("nan")))
         self.assertFalse(self.sample(16))
 
-    def test_c06_original(self):
+    def test_c061_original(self):
         lua = Path(__file__).parent / "mod/VIC666Scout/UI/VIC666Scout.lua"
         self.assertEqual(hashlib.sha256(lua.read_bytes()).hexdigest(),
-                         "96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7")
+                         "03ba44281f689d0ff160244aaa44261cde7887144a6d2a8c697e7e36b19a1ba8")
 
     def test_event_before_sample_unknown_and_future(self):
         self.observe(16)

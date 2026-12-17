@@ -26,7 +26,7 @@ DEFAULT_BOOST_RATIO: float = 0.40
 
 NO_DECAY_SOURCES = frozenset({"self", "public_notice"})
 SOURCE_PRIORITY = {"self": 4, "public_notice": 4, "direct_vision": 3,
-                   "fog_tooltip": 2, "stale_memory": 1}
+                   "fog_tooltip": 2, "fog_complete": 2, "stale_memory": 1}
 VALID_SOURCES = frozenset(SOURCE_PRIORITY)
 FOG_TOOLTIP_INITIAL_CONFIDENCE = 0.85
 FOG_TOOLTIP_MAX_ABS_DELTA = 8.50
@@ -126,6 +126,14 @@ class ObservationFact:
     status: str = "active"
     modifiers: Mapping[str, float] = field(default_factory=dict)
     invalidates: Tuple[str, ...] = field(default_factory=tuple)
+    slot_key: Optional[tuple] = None
+    construction_status: Optional[str] = None
+    science_bonus: float = 0.
+    science_turn: Optional[int] = None
+    science_source: Optional[str] = None
+    direct_complete_turn: Optional[int] = None
+    completed_seen_turn: Optional[int] = None
+    completed_turn: Optional[int] = None
 
 
 def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]:
@@ -138,17 +146,18 @@ def deduplicate_facts(facts: Sequence[ObservationFact]) -> List[ObservationFact]
         return (item.source_type in NO_DECAY_SOURCES, item.last_seen_turn,
                 SOURCE_PRIORITY[item.source_type])
 
-    merged: Dict[Tuple[str, str], ObservationFact] = {}
+    merged: Dict[tuple, ObservationFact] = {}
     for fact in facts:
         if fact.source_type not in VALID_SOURCES:
             raise ValueError(f"Unsupported source_type: {fact.source_type}")
-        key = (fact.entity_id, fact.fact_key)
+        key = fact.slot_key or (fact.entity_id, fact.fact_key)
         if key not in merged:
             merged[key] = fact
         else:
             prev = merged[key]
             best = max((fact, prev), key=rank)
-            merged[key] = replace(best, first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn))
+            merged[key] = (best if prev.entity_id != fact.entity_id else
+                           replace(best, first_seen_turn=min(prev.first_seen_turn, fact.first_seen_turn)))
     return list(merged.values())
 
 
@@ -205,16 +214,45 @@ def compute_effective_turns(
     return max(1, math.ceil(remaining / yield_eff))
 
 
+FOG_SOURCES = ("fog_tooltip", "fog_complete")
+
+
+def confidences(fact, turn):
+    """Return independent confidence for the construction state and displayed yield."""
+    def decay(start, last, rate, floor):
+        return max(floor, round(start - rate * max(0, turn - last), 2))
+
+    source = fact.source_type
+    initial = .85 if source in FOG_SOURCES else 1.
+    if source in NO_DECAY_SOURCES:
+        base = 1.
+    elif fact.construction_status == "complete" or source == "fog_complete":
+        base = decay(initial, fact.last_seen_turn, .03, .40 if source in FOG_SOURCES else .50)
+        if fact.direct_complete_turn is not None:
+            base = max(base, decay(1., fact.direct_complete_turn, .03, .50))
+    elif fact.construction_status == "pillaged":
+        base = decay(initial, fact.last_seen_turn, .15, .20)
+    else:
+        base = decay_factor(source, turn, fact.last_seen_turn)
+    science = 0.
+    if fact.science_turn is not None and fact.science_turn <= turn:
+        science = decay(.85 if fact.science_source in FOG_SOURCES else 1.,
+                        fact.science_turn, .10, .20)
+    return base, science
+
+
 def weighted_modifier(fact: ObservationFact, choice_id: str, current_turn: int) -> float:
     """Return the observation delta before production time and difficulty."""
     if fact.last_seen_turn > current_turn or fact.status != "active":
-        return 0.0
-    value = fact.modifiers.get(choice_id, 0.0) * decay_factor(
-        fact.source_type, current_turn, fact.last_seen_turn)
-    if fact.source_type == "fog_tooltip" and not fact.fact_key.startswith("wonder:"):
+        return 0.
+    base, science = confidences(fact, current_turn)
+    weight = fact.modifiers.get(choice_id, 0.)
+    bonus = fact.science_bonus if choice_id == "writing" and fact.construction_status == "complete" else 0.
+    value = (weight - bonus) * base + bonus * science
+    if fact.source_type in FOG_SOURCES:
         limit = FOG_TOOLTIP_MAX_ABS_DELTA
-        return max(-limit, min(limit, value))
-    return value
+        value = max(-limit, min(limit, value))
+    return round(value, 2) if fact.slot_key else value
 
 
 def evaluate_early_choices(
@@ -234,7 +272,7 @@ def evaluate_early_choices(
 
     deduped = deduplicate_facts([
         f for f in observations if f.last_seen_turn <= current_turn
-        and (allow_fog_tooltip or f.source_type != "fog_tooltip")
+        and (allow_fog_tooltip or f.source_type not in FOG_SOURCES)
     ])
     results: List[EvaluatedChoice] = []
 
@@ -259,13 +297,14 @@ def evaluate_early_choices(
         ]
 
         for fact in deduped:
-            if fact.source_type != "fog_tooltip" and cand.choice_id in fact.invalidates:
+            if (cand.choice_id in fact.invalidates and
+                    (fact.source_type not in FOG_SOURCES or fact.direct_complete_turn is not None)):
                 feasible = False
                 reasons.append(
                     f"공개 근거({fact.fact_key})로 실행 불가 처리(A_feas=0)"
                 )
             if cand.choice_id in fact.modifiers and fact.status == "active":
-                r = decay_factor(fact.source_type, current_turn, fact.last_seen_turn)
+                r, _ = confidences(fact, current_turn)
                 w_k = fact.modifiers[cand.choice_id]
                 contrib = weighted_modifier(fact, cand.choice_id, current_turn)
                 delta_v += contrib

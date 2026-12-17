@@ -61,4 +61,7 @@ class FogScoring(unittest.TestCase):
     def test_wonder(self):
         from evaluator import weighted_modifier
         fact, = self.facts(name="피라미드")
-        self.assertAlmostEqual(weighted_modifier(fact, "pyramids", 18), -42.9)
+        # G06.1 extends the fog cap to wonders. Direct competition retains -66.
+        self.assertEqual(weighted_modifier(fact, "pyramids", 18), -8.5)
+        direct = replace(fact, source_type="direct_vision", last_seen_turn=18)
+        self.assertEqual(weighted_modifier(direct, "pyramids", 18), -66)

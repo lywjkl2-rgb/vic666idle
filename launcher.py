@@ -20,6 +20,7 @@ LEGACY["C03"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d
 LEGACY["C04"] = ('b72aa8a302058de414d8b2c5859803b5ac868159bba40a8ee7dab2f0b2461d6e', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', 'd0506fbce6abf8df64de534ad7d1147b1256f791d388b02b1c2e0179a5b9b43c')
 LEGACY["C05"] = LEGACY["C04"][:2] + ("53f2e21538cd585775cb9d67e126e8e7db7582aeaa160da72959a6312ea90f98",)
 LEGACY["C05.1"] = LEGACY["C04"][:2] + ("3651e7c8d231a141e283e59831ec8e9f6920dc876a566f2e48aa2398bf4a3f91",)
+LEGACY["C06"] = LEGACY["C04"][:2] + ("96c2feec1ae6ba7f6df78d1baac7d2c201c49603a75d989feb89fc61e5abacd7",)
 MOD = "VIC666Collector"
 FILES = ("VIC666Collector.modinfo", "UI/VIC666Collector.xml", "UI/VIC666Collector.lua")
 SOURCE = ROOT / "mod" / MOD
@@ -76,7 +77,7 @@ def install(game, mod=MOD):
                             (base/p).write_bytes(old[p])
                             (base/p).replace(target/p)
                         raise
-                return version+" 백업 완료 · C06 업데이트 완료"
+                return version+" 백업 완료 · C06.1 업데이트 완료"
         raise FileExistsError("기존 모드 파일이 다릅니다. 덮어쓰지 않았습니다.")
     with tempfile.TemporaryDirectory(dir=mods) as stage:
         folder = Path(stage) / mod
@@ -121,7 +122,7 @@ def watch(path, database, limit=None, *, skip_existing=False):
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
         reader = Reader(Collector(db, allow_fog_tooltip=enabled))
-        print("G06 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
+        print("G06.1 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
                 reader.start_at_end(path)
@@ -141,7 +142,7 @@ def watch(path, database, limit=None, *, skip_existing=False):
                         print(c.segment[:8], status, flush=True)
                     report = c.last_evaluation
                     if report:
-                        lines = tuple(t for t in report.tip_diagnostics if t.startswith("안개 툴팁"))
+                        lines = report.site_diagnostics
                         key = (c.segment, report.turn, lines)
                         if key != previous:
                             for line in lines:
@@ -179,21 +180,21 @@ def default_log(game):
 
 def main():
     check()
+    if "--check" in sys.argv:
+        return
     game = documents() / "My Games" / "Sid Meier's Civilization VI"
     log = default_log(game)
     print("자동 선택 로그", log)
     print("게임 폴더", game, "\n로그 파일", "발견" if log.is_file() else "대기")
-    if "--check" in sys.argv:
-        return
     print("1  모드 설치 후 기록 시작 (게임을 종료한 상태에서 선택)")
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
-    print("4  C06 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("4  C06.1 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
     if choice == "4":
         print("C01", install(game))
-        print("C06", install(game, "VIC666Scout"))
+        print("C06.1", install(game, "VIC666Scout"))
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
         print(install(game), game / "Mods" / MOD)

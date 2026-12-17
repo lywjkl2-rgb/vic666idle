@@ -1,8 +1,8 @@
 # Civ6 Strategist · vic666idle
 
-## T06 Windows 통합판
+## T06.1 Windows 통합판
 
-ZIP 전체를 풀고 게임 종료 후 **START.cmd → 4번**으로 설치하거나 업데이트합니다. 다음 실행부터 2번으로 감시합니다. [사용법과 검증 결과](docs/submissions/T06.md) · [C06 게임 확인 순서](docs/submissions/C06.md) · [G06 설계](docs/submissions/G06.md)
+ZIP 전체를 풀고 게임 종료 후 **START.cmd → 4번**으로 설치하거나 업데이트합니다. 다음 실행부터 2번으로 감시합니다. [사용법과 검증 결과](docs/submissions/T06.1.md) · [C06 게임 확인 순서](docs/submissions/C06.md) · [G06.1 설계](docs/submissions/G06.1.md)
 
 문명 VI에서 플레이어가 실제로 얻은 정보를 바탕으로 중요한 선택과 그 근거를 한국어로 제안하는 무료 로컬 참모입니다. [T01 실행 안내](docs/submissions/T01.md)에서 게임 없이 로그 수집기를 시험할 수 있습니다. 실제 게임 기록 7건을 확인했습니다. 설치된 모드는 이 폴더의 START.cmd에서 2번으로 감시합니다.
 
