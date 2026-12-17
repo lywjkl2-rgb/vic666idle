@@ -1,0 +1,11 @@
+vic666 collector loaded (C01 v0.1)
+VIC666 Journal loaded (C07 v1)
+VIC666|{"turn": 17, "v": 1, "kind": "turn_start", "cities": 1}
+VIC666J|{"turn": 17, "v": 1, "kind": "city_founded", "name": "서울"}
+VIC666J|{"v": 1, "turn": 17, "my_turn": true, "kind": "hut_reward", "x": 3, "y": 7}
+VIC666J|{"v": 1, "turn": 17, "my_turn": true, "kind": "diplo_meet", "other_id": 4}
+VIC666J|{"v": 1, "turn": 17, "my_turn": false, "kind": "pantheon_founded", "belief_id": "BELIEF_TEST", "belief_index": 0}
+VIC666S|{"v": 1, "turn": 17, "visible": 3, "revealed": 4, "sites": [], "contacts": [[4, "major", "로마"]]}
+VIC666C03|{"turn": 17, "point": ["gone", "hut", 3, 7]}
+VIC666C03|{"turn": 17, "pantheon_chosen": [0, "이름"]}
+VIC666|{"turn": 18, "v": 1, "kind": "turn_start", "cities": 2}

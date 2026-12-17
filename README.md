@@ -1,5 +1,9 @@
 # Civ6 Strategist · vic666idle
 
+## T07 · C07 자동 일지 통합 시험판
+
+게임 종료 후 **START.cmd → 5번**으로 세 모드를 설치하고 감시합니다. **6번**은 기존 로그 재대조입니다. [설치·검증 안내](docs/submissions/T07.md)를 확인하세요. Windows 실기 검증이 남아 있습니다.
+
 ## T06.1 Windows 통합판
 
 ZIP 전체를 풀고 게임 종료 후 **START.cmd → 4번**으로 설치하거나 업데이트합니다. 다음 실행부터 2번으로 감시합니다. [사용법과 검증 결과](docs/submissions/T06.1.md) · [C06 게임 확인 순서](docs/submissions/C06.md) · [G06.1 설계](docs/submissions/G06.1.md)

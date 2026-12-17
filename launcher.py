@@ -12,6 +12,7 @@ from contextlib import closing
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from collector import Collector, Reader
+from journal import JournalCollector, replay
 
 LEGACY = {'T03': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '0008425fcf404c531cb64417de86a031ae833a52aa8b95f1c340d4eac2076f24'), 'T03.1': ('a33677cd849bbc5306e3d136f60ed22325c58e9ef3caffdf16f90bebefd0db78', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '8dd9e5a2140aead6a9ee086a0d50b138ed734b6011ab6154263208c73abfe521')}
 LEGACY["T03.2"] = ('0c5929a96b66f2ba7a2b3b57515eb62a3419c71dfc9aaa0e7b580b00caeb12a2', '454326c6ca2c39588b1840f9cb561acecd2a58f5147b63aec33338c2c2ec4a2b', '2ecfcf7363763ca9368d95cb91538e66a080cdc8dedf2cdfbb0b2d9394806eac')
@@ -92,10 +93,13 @@ def check():
     for p in FILES[:2]:
         ET.parse(ROOT / "mod" / "VIC666Scout" / p.replace(MOD, "VIC666Scout"))
     for p in FILES[:2]:
+        ET.parse(ROOT / "mod" / "VIC666Journal" / p.replace(MOD, "VIC666Journal"))
+    for p in FILES[:2]:
         ET.parse(SOURCE / p)
     assert "VIC666|" in (SOURCE / FILES[2]).read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as temp:
         game = Path(temp)
+        assert install(game, "VIC666Journal") == "설치 완료"
         assert install(game, "VIC666Scout") == "설치 완료"
         assert install(game) == "설치 완료"
         assert install(game) == "기존 모드 일치"
@@ -112,7 +116,13 @@ def check():
             assert result == ["구간 시작", "저장", "저장", "중복", "저장"]
             rows = db.execute("SELECT turn,cities FROM turns ORDER BY turn").fetchall()
             assert rows == [(1, 0), (2, 1), (3, 1)]
-    print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장")
+        with closing(sqlite3.connect(":memory:")) as db:
+            monitor = JournalCollector(db, game)
+            list(Reader(monitor).poll(ROOT / "sample_journal.txt", live=False))
+            report = monitor.journal.render(db, monitor.segment)
+            if "일치 4건 / 불일치 0건 / 미확인 0건 / 형식 거부 0건" not in report:
+                raise RuntimeError("T07 합성 일지 대조 실패")
+    print("자가 점검 통과 · 모드 파일, 설치 보호, 예시 3턴 저장, 합성 일지 4건 일치")
 
 
 def watch(path, database, limit=None, *, skip_existing=False):
@@ -121,7 +131,7 @@ def watch(path, database, limit=None, *, skip_existing=False):
     print("감시 중 · Ctrl+C 종료", path, "\nDB", database, flush=True)
     with closing(sqlite3.connect(database)) as db:
         enabled = os.environ.get("VIC666_ALLOW_FOG_TOOLTIP", "1") != "0"
-        reader = Reader(Collector(db, allow_fog_tooltip=enabled))
+        reader = Reader(JournalCollector(db, database.parent, allow_fog_tooltip=enabled))
         print("G06.1 안개 툴팁 보정", "켬" if enabled else "끔", flush=True)
         if skip_existing:
             try:
@@ -150,6 +160,7 @@ def watch(path, database, limit=None, *, skip_existing=False):
                             previous = key
             except FileNotFoundError:
                 pass
+            reader.collector.flush_journal()
             if limit is not None:
                 limit -= 1
                 if limit <= 0:
@@ -190,11 +201,20 @@ def main():
     print("2  기존 모드로 기록 시작")
     print("3  다른 Lua.log 경로로 기록 시작")
     print("4  C06.1 설치 또는 기존 정찰 모드 백업 후 업데이트 및 감시 (게임 종료 후 선택)")
+    print("5  C01 + C06.1 + C07 설치 및 새 게임 일지 자동 대조 (게임 종료 후 선택)")
+    print("6  기존 Lua.log 일지 재생성 및 DB 대조")
     print("0  종료")
     choice = input("번호 선택 > ").strip()
-    if choice == "4":
+    if choice == "6":
+        custom = input("Lua.log 전체 경로 (Enter 자동 선택) > ").strip().strip('"')
+        replay(Path(custom) if custom else log, Path.home() / ".vic666")
+        return
+    if choice in ("4", "5"):
         print("C01", install(game))
         print("C06.1", install(game, "VIC666Scout"))
+        if choice == "5":
+            print("C07", install(game, "VIC666Journal"))
+            print("VIC666 Journal (C07)도 켜세요. 일지는 사용자 폴더의 .vic666에 자동 저장됩니다.")
         print("추가 콘텐츠에서 VIC666 Collector (C01)과 VIC666 Scout (C03)을 모두 켜세요.")
     elif choice == "1":
         print(install(game), game / "Mods" / MOD)
@@ -207,7 +227,7 @@ def main():
         return
     if choice != "3":
         log = default_log(game)
-    watch(log, Path.home() / ".vic666" / "turns.db", skip_existing=choice == "4")
+    watch(log, Path.home() / ".vic666" / "turns.db", skip_existing=choice in ("4", "5"))
 
 
 if __name__ == "__main__":
@@ -215,6 +235,6 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         print("기록 종료")
-    except (OSError, sqlite3.Error, ET.ParseError) as error:
+    except (OSError, ValueError, sqlite3.Error, ET.ParseError) as error:
         print("실행 오류", error)
         sys.exit(1)
