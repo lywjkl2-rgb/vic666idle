@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Mod id="11a22905-979c-4f65-a230-e897fcc6caa5" version="1">
+	<Properties>
+		<Name>VIC666 Collector (C01)</Name>
+		<Teaser>Read-only: logs local turn number and city count.</Teaser>
+		<Description>vic666idle C01. Read-only UI script. At the local player's turn start it writes one VIC666| line (turn, own city count) to Lua.log. It does not change the game or query other players.</Description>
+		<Authors>vic666idle</Authors>
+		<CompatibleVersions>2.0</CompatibleVersions>
+		<AffectsSavedGames>0</AffectsSavedGames>
+	</Properties>
+	<InGameActions>
+		<AddUserInterfaces id="VIC666_Collector_UI">
+			<Properties>
+				<Context>InGame</Context>
+			</Properties>
+			<File>UI/VIC666Collector.xml</File>
+		</AddUserInterfaces>
+		<ImportFiles id="VIC666_Collector_Import">
+			<File>UI/VIC666Collector.xml</File>
+			<File>UI/VIC666Collector.lua</File>
+		</ImportFiles>
+	</InGameActions>
+	<Files>
+		<File>UI/VIC666Collector.xml</File>
+		<File>UI/VIC666Collector.lua</File>
+	</Files>
+</Mod>
